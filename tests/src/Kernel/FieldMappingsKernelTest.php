@@ -95,4 +95,23 @@ class FieldMappingsKernelTest extends KernelTestBase {
     $this->assertSame('red', $items[0]->sortable['colors']);
   }
 
+  /**
+   * Tests that the update hook queues a forced full rebuild.
+   *
+   * Indexes built before multi value filters were split hold the joined value,
+   * and only a forced build regathers entities the manifest considers current.
+   */
+  public function testUpdateHookQueuesForcedRebuild(): void {
+    $queue = $this->container->get('queue')->get('scolta_rebuild');
+    $queue->deleteQueue();
+
+    $this->container->get('module_handler')->loadInclude('scolta', 'install');
+    $message = (string) scolta_update_10014();
+
+    $this->assertSame(1, $queue->numberOfItems());
+    $item = $queue->claimItem();
+    $this->assertSame(['type' => 'scolta_update_10014', 'force' => TRUE], $item->data);
+    $this->assertStringContainsString('drush queue:run scolta_rebuild', $message);
+  }
+
 }

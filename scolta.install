@@ -595,6 +595,20 @@ function scolta_update_10013() {
 }
 
 /**
+ * Queue a forced full rebuild for separately indexed filter values.
+ *
+ * Each value of a multi value field mapped as a filter is now indexed on its
+ * own instead of as one joined value, so every entity must be regathered:
+ * forced, because the timestamp manifest would otherwise reuse every
+ * unchanged entity's old joined value.
+ */
+function scolta_update_10014() {
+  return t('Multi value filter fields now index each value separately. @queued', [
+    '@queued' => scolta_queue_full_rebuild(__FUNCTION__, TRUE),
+  ]);
+}
+
+/**
  * Delete everything inside a directory, keeping the directory itself.
  *
  * @param string $uri
