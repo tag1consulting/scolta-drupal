@@ -7,10 +7,14 @@ namespace Drupal\Tests\scolta\Kernel;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\KernelTests\KernelTestBase;
+use Drupal\scolta\Service\ScoltaContentGatherer;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\Tests\node\Traits\ContentTypeCreationTrait;
 use Drupal\Tests\node\Traits\NodeCreationTrait;
+use Tag1\Scolta\Index\CachedContentReference;
+use Tag1\Scolta\Index\TimestampManifest;
+use Tag1\Scolta\Storage\FilesystemDriver;
 
 /**
  * Tests the filter and sortable dimensions on gathered content.
@@ -112,6 +116,74 @@ class FieldMappingsKernelTest extends KernelTestBase {
     $item = $queue->claimItem();
     $this->assertSame(['type' => 'scolta_update_10014', 'force' => TRUE], $item->data);
     $this->assertStringContainsString('drush queue:run scolta_rebuild', $message);
+  }
+
+  /**
+   * Tests that only a forced gather replaces a joined value the manifest holds.
+   *
+   * An index built before multi value filters were split recorded "red, blue"
+   * in the timestamp manifest. An unchanged entity keeps that value on an
+   * ordinary gather, which is why the update hook queues a forced rebuild.
+   */
+  public function testForcedGatherReplacesAJoinedValueTheManifestHolds(): void {
+    $this->installEntitySchema('node');
+    $this->installEntitySchema('user');
+    $this->installEntitySchema('taxonomy_term');
+    $this->installConfig(['system', 'scolta', 'field', 'node', 'filter']);
+    $this->installSchema('node', ['node_access']);
+    $this->createContentType(['type' => 'article']);
+    Vocabulary::create(['vid' => 'colors', 'name' => 'Colors'])->save();
+    $red = Term::create(['vid' => 'colors', 'name' => 'red']);
+    $red->save();
+    $blue = Term::create(['vid' => 'colors', 'name' => 'blue']);
+    $blue->save();
+    $storage = FieldStorageConfig::create([
+      'entity_type' => 'node',
+      'field_name' => 'field_colors',
+      'cardinality' => -1,
+      'type' => 'entity_reference',
+      'settings' => ['target_type' => 'taxonomy_term'],
+    ]);
+    $storage->save();
+    FieldConfig::create(['field_storage' => $storage, 'bundle' => 'article'])->save();
+    $this->config('scolta.settings')->set('field_mappings', [
+      'filters' => ['field_colors' => 'colors'],
+      'sortable' => [],
+    ])->save();
+    $node = $this->createNode([
+      'type' => 'article',
+      'body' => ['value' => 'Body text long enough to be indexed by the gatherer.', 'format' => 'plain_text'],
+      'status' => 1,
+      'field_colors' => [$red->id(), $blue->id()],
+    ]);
+
+    // Nothing is saved, so the directory is never written to.
+    $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-manifest-' . bin2hex(random_bytes(4)), new FilesystemDriver());
+    $manifest->put('node:' . $node->id(), (int) $node->getChangedTime(), [
+      [
+        'hash' => 'old',
+        'id' => 'node-' . $node->id(),
+        'url' => '/node/' . $node->id(),
+        'date' => '',
+        'siteName' => 'Test site',
+        'language' => 'en',
+        'filters' => ['colors' => 'red, blue'],
+        'sortable' => [],
+        'metadata' => [],
+      ],
+    ]);
+    $gatherer = $this->container->get('scolta.content_gatherer');
+    $this->assertInstanceOf(ScoltaContentGatherer::class, $gatherer);
+
+    $cached = iterator_to_array($gatherer->gather('node', '', 'Test site', NULL, $manifest), FALSE);
+    $this->assertCount(1, $cached);
+    $this->assertInstanceOf(CachedContentReference::class, $cached[0]);
+    $this->assertSame('red, blue', $cached[0]->filters['colors']);
+
+    $forced = iterator_to_array($gatherer->gather('node', '', 'Test site', NULL, $manifest, TRUE), FALSE);
+    $this->assertCount(1, $forced);
+    $this->assertNotInstanceOf(CachedContentReference::class, $forced[0]);
+    $this->assertSame(['red', 'blue'], $forced[0]->filters['colors']);
   }
 
 }
