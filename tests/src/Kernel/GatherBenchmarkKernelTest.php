@@ -23,8 +23,9 @@ use Tag1\Scolta\Storage\FilesystemDriver;
  * SCOLTA_BENCHMARK_NODES=2000 phpunit --testsuite kernel
  *   --filter GatherBenchmarkKernelTest
  *
- * Every regression it is meant to catch is also asserted, at a small size, by
- * WarmGatherCostKernelTest, which runs in the default kernel suite.
+ * The warm query bound, the absence of loads and the access cache release are
+ * also asserted, at a small size, by WarmGatherCostKernelTest, which runs in
+ * the default kernel suite.
  *
  * @group scolta
  * @group scolta_benchmark

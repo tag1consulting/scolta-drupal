@@ -41,7 +41,8 @@ use Tag1\Scolta\Index\TimestampManifest;
  * contributes is checked for anonymous view access.
  *
  * When a TimestampManifest is passed in, an entity the access checked ID
- * query still returns whose changed timestamp matches its manifest entry is
+ * query still returns whose latest changed timestamp matches its manifest
+ * entry is
  * yielded as CachedContentReference objects without being loaded or
  * rendered, so a warm build costs a few queries per ID page however large the
  * corpus. Each manifest record carries the access fingerprint it was rendered
@@ -50,8 +51,10 @@ use Tag1\Scolta\Index\TimestampManifest;
  * release that did not record one, is not reused, so a permission or module
  * change re-renders every entity as --force would. An access change with no
  * entity save, no grant row change and no permission or module change (an
- * access hook's or field access's own logic, a referenced entity's access)
- * reaches unchanged entities only on a --force build.
+ * access hook's or field access's own logic, a referenced or parent entity's
+ * access, a node grant row for a translation other than the original
+ * language, which the ID query does not consult) reaches unchanged entities
+ * only on a --force build.
  *
  * @since 1.0.0-rc1
  * @stability experimental
@@ -168,6 +171,11 @@ class ScoltaContentGatherer {
    * does not have a 'changed' column return 0 as a safe default that forces a
    * full re-index.
    *
+   * The data table holds one row per translation, and a save moves `changed`
+   * only on the translations it touched, so the latest of them stands for the
+   * entity. Any one row would miss a change made to another translation alone
+   * (unpublishing it, say), and the manifest would serve its old page.
+   *
    * @param string $entityType
    *   The entity type identifier (e.g. 'node').
    * @param int[] $ids
@@ -192,11 +200,12 @@ class ScoltaContentGatherer {
       }
       $idKey = $def->getKey('id');
 
-      return $this->database->select($dataTable, 'e')
-        ->fields('e', [$idKey, 'changed'])
+      $query = $this->database->select($dataTable, 'e')
+        ->fields('e', [$idKey])
         ->condition($idKey, $ids, 'IN')
-        ->execute()
-        ->fetchAllKeyed(0, 1);
+        ->groupBy('e.' . $idKey);
+      $query->addExpression('MAX(e.changed)', 'changed');
+      return array_map('intval', $query->execute()->fetchAllKeyed(0, 1));
     }
     catch (\Throwable) {
       return [];
@@ -338,14 +347,8 @@ class ScoltaContentGatherer {
    * visibility with no save), cheap enough to read once per walk. Each
    * manifest record carries the fingerprint it was rendered under, and a
    * record from any other is not reused.
-   *
-   * @return string
-   *   An opaque hash.
-   *
-   * @since 2.0.0
-   * @stability experimental
    */
-  public function accessFingerprint(): string {
+  private function accessFingerprint(): string {
     $role = $this->entityTypeManager->getStorage('user_role')->load(AccountInterface::ANONYMOUS_ROLE);
     $permissions = $role ? $role->getPermissions() : [];
     sort($permissions);

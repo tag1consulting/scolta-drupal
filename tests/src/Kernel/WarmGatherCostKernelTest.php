@@ -14,7 +14,9 @@ use Tag1\Scolta\Index\TimestampManifest;
 use Tag1\Scolta\Storage\FilesystemDriver;
 
 /**
- * A warm walk costs a constant number of queries per ID page and loads nothing.
+ * A warm walk costs a constant number of queries per ID page, loads nothing.
+ *
+ * A cold walk also releases the access results it cached.
  *
  * Unchanged entities the access checked ID query still returns are served
  * from the timestamp manifest. Loading and rendering them again on every
@@ -74,6 +76,11 @@ class WarmGatherCostKernelTest extends KernelTestBase {
     $manifest = new TimestampManifest($dir, new FilesystemDriver());
     $this->assertCount($count, iterator_to_array($gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE));
     $manifest->pruneAndSave();
+    // The cold walk checked view access on every node, and the handler keeps
+    // one result per translation checked unless it is released (2.9 MB after
+    // 2,000 nodes).
+    $handler = $this->container->get('entity_type.manager')->getAccessControlHandler('node');
+    $this->assertSame([], (new \ReflectionProperty($handler, 'accessCache'))->getValue($handler), 'The cold walk released the access results it cached.');
 
     $walks = [
       // Per ID page: the access checked ID query and the timestamp SELECT,

@@ -250,6 +250,65 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
   }
 
   /**
+   * A grant row change with no save applies on a plain build.
+   *
+   * @dataProvider gatherPaths
+   */
+  public function testGrantRowChangeOnPlainBuild(bool $byIds): void {
+    $node = $this->node(['body' => ['value' => 'Granted body', 'format' => 'plain_text']]);
+    $gatherer = $this->container->get('scolta.content_gatherer');
+    $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-grants-' . uniqid(), new FilesystemDriver());
+    $read = fn() => iterator_to_array($byIds
+      ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
+      : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+    $this->assertCount(1, $read());
+    $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
+
+    // An access module rebuilding its grants takes the node's public grant
+    // away without saving the node.
+    $this->container->get('database')->delete('node_access')->condition('nid', $node->id())->execute();
+    $this->container->get('entity_type.manager')->getAccessControlHandler('node')->resetCache();
+    $this->assertSame([], $read());
+  }
+
+  /**
+   * A plain build sees a change saved to one translation alone.
+   *
+   * A save moves `changed` only on the translations it touched, so the
+   * manifest's timestamp must be the latest of them.
+   *
+   * @dataProvider gatherPaths
+   */
+  public function testTranslationOnlyChange(bool $byIds): void {
+    ConfigurableLanguage::createFromLangcode('ca')->save();
+    $node = $this->node(['body' => ['value' => 'English body', 'format' => 'plain_text'], 'changed' => 1000]);
+    $node->addTranslation('ca', [
+      'title' => 'Catalan',
+      'status' => 1,
+      'changed' => 1000,
+      'body' => ['value' => 'Catalan body', 'format' => 'plain_text'],
+    ]);
+    $node->save();
+    $gatherer = $this->container->get('scolta.content_gatherer');
+    $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-translation-' . uniqid(), new FilesystemDriver());
+    $read = fn() => iterator_to_array($byIds
+      ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
+      : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+    $this->assertEqualsCanonicalizing(['en', 'ca'], array_column($read(), 'language'));
+
+    // Unpublish the Catalan translation in a later request; the English row
+    // keeps its changed time.
+    $node = Node::load($node->id());
+    $node->getTranslation('ca')->setUnpublished()->setChangedTime(2000);
+    $node->save();
+    $rows = $this->container->get('database')->select('node_field_data', 'n')
+      ->fields('n', ['langcode', 'changed'])->condition('nid', $node->id())->execute()->fetchAllKeyed();
+    $this->assertEquals(['en' => 1000, 'ca' => 2000], $rows);
+
+    $this->assertSame(['en'], array_column($read(), 'language'));
+  }
+
+  /**
    * Both ways to read the manifest.
    */
   public static function gatherPaths(): array {
