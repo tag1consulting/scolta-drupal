@@ -158,6 +158,9 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
     $this->assertSame('Public description', $english->filters['description']);
     $this->assertSame('Internal note', $english->sortable['note']);
     $this->assertStringContainsString('Internal note', $english->bodyHtml);
+    // The walk released the access results its mapped references cached.
+    $termAccess = $this->container->get('entity_type.manager')->getAccessControlHandler('taxonomy_term');
+    $this->assertSame([], (new \ReflectionProperty($termAccess, 'accessCache'))->getValue($termAccess));
 
     // Unchanged, the entity is served from the manifest without a load.
     $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
@@ -241,6 +244,7 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
 
     user_role_revoke_permissions('anonymous', ['view scolta access test secret']);
     $this->assertStringNotContainsString('Open sesame', $rendered($read()));
+    $this->assertCount(2, preg_grep('/anonymous role.s permissions or the installed modules changed/', $logged), 'A new change is reported again.');
     $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
 
     // An installed or uninstalled module can bring or drop access rules.
@@ -304,6 +308,70 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
     $rows = $this->container->get('database')->select('node_field_data', 'n')
       ->fields('n', ['langcode', 'changed'])->condition('nid', $node->id())->execute()->fetchAllKeyed();
     $this->assertEquals(['en' => 1000, 'ca' => 2000], $rows);
+
+    $this->assertSame(['en'], array_column($read(), 'language'));
+  }
+
+  /**
+   * A plain build drops a translation whose own grant rows hide it.
+   *
+   * Nothing is saved, and the node's original language keeps its grant.
+   *
+   * @dataProvider gatherPaths
+   */
+  public function testTranslationGrantRevoked(bool $byIds): void {
+    ConfigurableLanguage::createFromLangcode('ca')->save();
+    $node = $this->node(['body' => ['value' => 'English body', 'format' => 'plain_text']]);
+    $node->addTranslation('ca', [
+      'title' => 'Catalan',
+      'status' => 1,
+      'body' => ['value' => 'Catalan body', 'format' => 'plain_text'],
+    ]);
+    $node->save();
+    $gatherer = $this->container->get('scolta.content_gatherer');
+    $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-translation-grant-' . uniqid(), new FilesystemDriver());
+    $read = fn() => iterator_to_array($byIds
+      ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
+      : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+    $this->assertEqualsCanonicalizing(['en', 'ca'], array_column($read(), 'language'));
+    $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
+
+    $this->container->get('database')->delete('node_access')
+      ->condition('nid', $node->id())->condition('langcode', 'ca')->execute();
+    $this->container->get('entity_type.manager')->getAccessControlHandler('node')->resetCache();
+    $this->assertSame(['en'], array_column($read(), 'language'));
+  }
+
+  /**
+   * A plain build drops a removed translation.
+   *
+   * Removing a translation moves no surviving row's changed time.
+   *
+   * @dataProvider gatherPaths
+   */
+  public function testTranslationRemoved(bool $byIds): void {
+    ConfigurableLanguage::createFromLangcode('ca')->save();
+    $node = $this->node(['body' => ['value' => 'English body', 'format' => 'plain_text'], 'changed' => 2000]);
+    $node->addTranslation('ca', [
+      'title' => 'Catalan',
+      'status' => 1,
+      'changed' => 1000,
+      'body' => ['value' => 'Catalan body', 'format' => 'plain_text'],
+    ]);
+    $node->save();
+    $gatherer = $this->container->get('scolta.content_gatherer');
+    $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-translation-removed-' . uniqid(), new FilesystemDriver());
+    $read = fn() => iterator_to_array($byIds
+      ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
+      : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+    $this->assertEqualsCanonicalizing(['en', 'ca'], array_column($read(), 'language'));
+
+    $node = Node::load($node->id());
+    $node->removeTranslation('ca');
+    $node->save();
+    $rows = $this->container->get('database')->select('node_field_data', 'n')
+      ->fields('n', ['langcode', 'changed'])->condition('nid', $node->id())->execute()->fetchAllKeyed();
+    $this->assertEquals(['en' => 2000], $rows, 'The surviving translation kept its changed time.');
 
     $this->assertSame(['en'], array_column($read(), 'language'));
   }

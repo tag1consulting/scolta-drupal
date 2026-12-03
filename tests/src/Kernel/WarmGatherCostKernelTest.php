@@ -102,7 +102,7 @@ class WarmGatherCostKernelTest extends KernelTestBase {
 
       $this->assertCount($count, $items, $label);
       $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $items, $label);
-      $this->assertSame([], preg_grep('/^node:/', $loaded), "$label loaded no node.");
+      $this->assertSame([], $loaded, "$label loaded no entity.");
       // Reading the access fingerprint is a constant on top: the anonymous
       // role, from the config cache.
       $this->assertLessThanOrEqual($perPage + 2, $queries, "$label: $queries queries for $count unchanged nodes.");

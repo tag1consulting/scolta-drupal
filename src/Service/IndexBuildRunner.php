@@ -153,15 +153,15 @@ class IndexBuildRunner {
    * records what it loads, and the exporter records the bodies it drops for
    * being too short to index.
    *
-   * The skip keeps the anonymous access guarantee because the gatherer's ID
-   * query is access checked as anonymous, so a change to a node's grant rows
-   * for its original language applies on a plain build, and because each
-   * manifest entry records an access fingerprint of the anonymous role's
-   * permissions and the installed modules, so a change to either re-renders
-   * every entity as $force would. An access hook or field access change with
-   * no save, no grant row change and no permission or module change, or a
-   * grant row change for another translation only, reaches unchanged entities
-   * only when $force is set.
+   * The skip keeps the anonymous access guarantee because the gatherer checks
+   * access as anonymous before reusing anything, by the ID query and by each
+   * recorded translation's own grant rows, so a node grant row change applies
+   * on a plain build, and because each manifest entry records an access
+   * fingerprint of the anonymous role's permissions and the installed
+   * modules, so a change to either re-renders every entity as $force would.
+   * An access hook or field access change with no save, no grant row change
+   * and no permission or module change reaches unchanged entities only when
+   * $force is set.
    *
    * @param \Tag1\Scolta\Index\IndexBuildOrchestrator $orchestrator
    *   The orchestrator for the state and output directories.

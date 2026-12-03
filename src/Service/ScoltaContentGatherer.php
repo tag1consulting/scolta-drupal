@@ -41,20 +41,19 @@ use Tag1\Scolta\Index\TimestampManifest;
  * contributes is checked for anonymous view access.
  *
  * When a TimestampManifest is passed in, an entity the access checked ID
- * query still returns whose latest changed timestamp matches its manifest
- * entry is
- * yielded as CachedContentReference objects without being loaded or
- * rendered, so a warm build costs a few queries per ID page however large the
- * corpus. Each manifest record carries the access fingerprint it was rendered
- * under (accessFingerprint(): the anonymous role's permissions and the
- * installed modules), and a record from any other fingerprint, or from a
- * release that did not record one, is not reused, so a permission or module
- * change re-renders every entity as --force would. An access change with no
- * entity save, no grant row change and no permission or module change (an
- * access hook's or field access's own logic, a referenced or parent entity's
- * access, a node grant row for a translation other than the original
- * language, which the ID query does not consult) reaches unchanged entities
- * only on a --force build.
+ * query still returns whose latest changed timestamp and translation
+ * languages match its manifest entry, and none of whose recorded translations
+ * its own grant rows hide, is yielded as CachedContentReference objects
+ * without being loaded or rendered, so a warm build costs a few queries per
+ * ID page however large the corpus. Each manifest record carries the access
+ * fingerprint it was rendered under (accessFingerprint(): the anonymous
+ * role's permissions and the installed modules), and a record from any other
+ * fingerprint, or from a release that did not record one, is not reused, so a
+ * permission or module change re-renders every entity as --force would. An
+ * access change with no entity save, no grant row change and no permission or
+ * module change (an access hook's or field access's own logic, a referenced
+ * or parent entity's access) reaches unchanged entities only on a --force
+ * build.
  *
  * @since 1.0.0-rc1
  * @stability experimental
@@ -86,9 +85,16 @@ class ScoltaContentGatherer {
   private const ID_PAGE_SIZE = 200;
 
   /**
-   * Whether reportAccessChange() has logged in this process.
+   * The access fingerprint reportAccessChange() last logged for.
    */
-  private bool $accessChangeReported = FALSE;
+  private ?string $reportedFingerprint = NULL;
+
+  /**
+   * Entity types whose access a mapped reference checked in this batch.
+   *
+   * @var array<string, true>
+   */
+  private array $referencedTypes = [];
 
   /**
    * Constructs a ScoltaContentGatherer.
@@ -173,8 +179,7 @@ class ScoltaContentGatherer {
    *
    * The data table holds one row per translation, and a save moves `changed`
    * only on the translations it touched, so the latest of them stands for the
-   * entity. Any one row would miss a change made to another translation alone
-   * (unpublishing it, say), and the manifest would serve its old page.
+   * entity.
    *
    * @param string $entityType
    *   The entity type identifier (e.g. 'node').
@@ -188,6 +193,24 @@ class ScoltaContentGatherer {
    * @stability experimental
    */
   public function getEntityTimestamps(string $entityType, array $ids): array {
+    return array_map(fn(array $version): int => $version['ts'], $this->entityVersions($entityType, $ids));
+  }
+
+  /**
+   * The latest changed time and the translation languages of each entity.
+   *
+   * One SELECT over the data table, which holds a row per translation. A save
+   * moves `changed` only on the translations it touched, so any one row would
+   * miss a change made to another translation alone (unpublishing it, say);
+   * the latest of them stands for the entity. Removing a translation moves no
+   * surviving row at all, so the languages are returned too, and a manifest
+   * record in a language the entity no longer has is not reused.
+   *
+   * @return array<int|string, array{ts: int, langs: array<string, true>|null}>
+   *   Entity ID => latest changed time, and the translation languages (NULL
+   *   for a type without a langcode column). Empty on error.
+   */
+  private function entityVersions(string $entityType, array $ids): array {
     if (empty($ids)) {
       return [];
     }
@@ -199,17 +222,73 @@ class ScoltaContentGatherer {
         return [];
       }
       $idKey = $def->getKey('id');
+      $langcodeKey = $def->getKey('langcode') ?: NULL;
 
       $query = $this->database->select($dataTable, 'e')
-        ->fields('e', [$idKey])
-        ->condition($idKey, $ids, 'IN')
-        ->groupBy('e.' . $idKey);
-      $query->addExpression('MAX(e.changed)', 'changed');
-      return array_map('intval', $query->execute()->fetchAllKeyed(0, 1));
+        ->fields('e', array_filter([$idKey, 'changed', $langcodeKey]))
+        ->condition($idKey, array_values($ids), 'IN');
+      $versions = [];
+      foreach ($query->execute() as $row) {
+        $id = $row->{$idKey};
+        $versions[$id]['ts'] = max($versions[$id]['ts'] ?? 0, (int) $row->changed);
+        $versions[$id]['langs'] = $langcodeKey !== NULL
+          ? ($versions[$id]['langs'] ?? []) + [(string) $row->{$langcodeKey} => TRUE]
+          : NULL;
+      }
+      return $versions;
     }
     catch (\Throwable) {
       return [];
     }
+  }
+
+  /**
+   * Translations of a warm candidate that their own grant rows hide.
+   *
+   * The ID query checks access the way an entity query does without a
+   * language: for nodes, against the grant rows of the original language. A
+   * translation can have rows of its own, and a grant change that hides only
+   * it saves nothing, so the timestamp cannot tell. One access checked query
+   * per language, over the entities of the page that have more than one
+   * translation, asks for each language's own rows. A monolingual corpus runs
+   * none.
+   *
+   * @param string $entityType
+   *   The entity type.
+   * @param array $versions
+   *   The page's entityVersions().
+   *
+   * @return array<int|string, array<string, true>>
+   *   Entity ID => languages anonymous may not view by their grant rows.
+   */
+  private function hiddenTranslations(string $entityType, array $versions): array {
+    $byLanguage = [];
+    foreach ($versions as $id => $version) {
+      if (count($version['langs'] ?? []) > 1) {
+        foreach (array_keys($version['langs']) as $langcode) {
+          $byLanguage[$langcode][] = $id;
+        }
+      }
+    }
+    if (!$byLanguage) {
+      return [];
+    }
+
+    return $this->asAnonymous(function () use ($entityType, $byLanguage): array {
+      $idKey = $this->entityTypeManager->getDefinition($entityType)->getKey('id');
+      $hidden = [];
+      foreach ($byLanguage as $langcode => $ids) {
+        $visible = $this->entityTypeManager->getStorage($entityType)->getQuery()
+          ->accessCheck(TRUE)
+          ->addMetaData('langcode', (string) $langcode)
+          ->condition($idKey, $ids, 'IN')
+          ->execute();
+        foreach (array_diff($ids, $visible) as $id) {
+          $hidden[$id][(string) $langcode] = TRUE;
+        }
+      }
+      return $hidden;
+    });
   }
 
   /**
@@ -318,23 +397,37 @@ class ScoltaContentGatherer {
       $lastId = end($idPage);
       reset($idPage);
 
-      // One timestamp lookup per ID page rather than per load batch: a single
+      // One version lookup per ID page rather than per load batch: a single
       // direct SELECT over the data table answers the skip question for every
       // row in the page. It runs under --force too, because these are the
-      // values written into the manifest and they have to come from the same
-      // source a later build compares against; buildContentItems() reads a
-      // translation's changed time instead, which differs on a multilingual
-      // entity and would never match again.
-      $timestamps = $manifest !== NULL
-        ? $this->getEntityTimestamps($entityType, array_values($idPage))
-        : [];
+      // timestamps written into the manifest and they have to come from the
+      // same source a later build compares against. Without one,
+      // buildContentItems() falls back to the changed time of the translation
+      // it reads, which on a multilingual entity is not the latest one and
+      // would never match again.
+      [$versions, $hidden] = $this->pageVersions($entityType, $idPage, $manifest, $force);
 
       foreach (array_chunk($idPage, self::LOAD_BATCH_SIZE, TRUE) as $ids) {
-        foreach ($this->gatherBatch($entityType, $ids, $timestamps, $siteName, $manifest, $force, $fingerprint) as $item) {
+        foreach ($this->gatherBatch($entityType, $ids, $versions, $hidden, $siteName, $manifest, $force, $fingerprint) as $item) {
           yield $item;
         }
       }
     }
+  }
+
+  /**
+   * The versions of one ID page, and the translations hidden by their grants.
+   *
+   * @return array{0: array, 1: array}
+   *   entityVersions() and hiddenTranslations() for the page; empty without a
+   *   manifest, and no hidden translations when nothing will be reused.
+   */
+  private function pageVersions(string $entityType, array $ids, ?TimestampManifest $manifest, bool $force): array {
+    if ($manifest === NULL) {
+      return [[], []];
+    }
+    $versions = $this->entityVersions($entityType, $ids);
+    return [$versions, $force ? [] : $this->hiddenTranslations($entityType, $versions)];
   }
 
   /**
@@ -362,14 +455,16 @@ class ScoltaContentGatherer {
    *
    * @param array|null $entry
    *   The manifest record, or NULL when the entity is new to the manifest.
-   * @param int $currentTs
-   *   The entity's current changed timestamp.
+   * @param array|null $version
+   *   The entity's entityVersions() entry.
+   * @param array<string, true> $hidden
+   *   Its translations that their own grant rows hide from anonymous.
    */
-  private function manifestEntryIsFresh(?array $entry, int $currentTs): bool {
+  private function manifestEntryIsFresh(?array $entry, ?array $version, array $hidden): bool {
     // An entity that produced no page is loaded again: it may be one whose
     // pages access withheld last time, and with no record there is no
     // fingerprint to tell whether access is still the same.
-    if ($entry === NULL || $currentTs !== $entry['ts'] || $entry['items'] === []) {
+    if ($entry === NULL || $version === NULL || $version['ts'] !== $entry['ts'] || $entry['items'] === []) {
       return FALSE;
     }
 
@@ -381,6 +476,11 @@ class ScoltaContentGatherer {
     // is legitimately empty must not be reloaded on every build forever.
     foreach ($entry['items'] as $itemData) {
       if (!array_key_exists('metadata', $itemData)) {
+        return FALSE;
+      }
+      // A removed translation, or one whose grant rows now hide it.
+      $langcode = (string) ($itemData['language'] ?? '');
+      if (($version['langs'] !== NULL && !isset($version['langs'][$langcode])) || isset($hidden[$langcode])) {
         return FALSE;
       }
     }
@@ -460,9 +560,9 @@ class ScoltaContentGatherer {
       // only what is published, in a configured bundle and viewable by
       // anonymous under its grant rows goes on.
       $allowed = array_intersect($page, $this->publishedIds($entityType, $page));
-      $timestamps = $manifest !== NULL ? $this->getEntityTimestamps($entityType, $allowed) : [];
+      [$versions, $hidden] = $this->pageVersions($entityType, $allowed, $manifest, $force);
       foreach (array_chunk($allowed, self::LOAD_BATCH_SIZE) as $batch) {
-        foreach ($this->gatherBatch($entityType, $batch, $timestamps, $siteName, $manifest, $force, $fingerprint) as $item) {
+        foreach ($this->gatherBatch($entityType, $batch, $versions, $hidden, $siteName, $manifest, $force, $fingerprint) as $item) {
           yield $item;
         }
       }
@@ -476,20 +576,20 @@ class ScoltaContentGatherer {
    * yielded from it without loading; the rest are loaded, rendered as
    * anonymous and recorded.
    */
-  private function gatherBatch(string $entityType, array $ids, array $timestamps, string $siteName, ?TimestampManifest $manifest, bool $force, string $fingerprint): \Generator {
+  private function gatherBatch(string $entityType, array $ids, array $versions, array $hidden, string $siteName, ?TimestampManifest $manifest, bool $force, string $fingerprint): \Generator {
     $toLoad = [];
     foreach ($ids as $id) {
       if ($manifest !== NULL && !$force) {
         $key = self::entityKey($entityType, $id);
         $entry = $manifest->get($key);
-        if ($this->manifestEntryIsFresh($entry, (int) ($timestamps[$id] ?? 0))) {
-          if ($this->renderedUnder($entry, $fingerprint)) {
-            foreach ($entry['items'] as $itemData) {
-              yield $this->cachedReference($key, $itemData);
-            }
-            continue;
+        if ($entry !== NULL && !$this->renderedUnder($entry, $fingerprint)) {
+          $this->reportAccessChange($fingerprint);
+        }
+        elseif ($this->manifestEntryIsFresh($entry, $versions[$id] ?? NULL, $hidden[$id] ?? [])) {
+          foreach ($entry['items'] as $itemData) {
+            yield $this->cachedReference($key, $itemData);
           }
-          $this->reportAccessChange();
+          continue;
         }
       }
       $toLoad[] = $id;
@@ -509,7 +609,7 @@ class ScoltaContentGatherer {
           continue;
         }
         $key = self::entityKey($entityType, $entity->id());
-        $timestamp = (int) ($timestamps[$entity->id()] ?? 0);
+        $timestamp = (int) ($versions[$entity->id()]['ts'] ?? 0);
         [$items, $timestamp] = $this->asAnonymous(fn() => $this->buildContentItems($entity, $siteName, $timestamp));
         unset($entity);
         $records = [];
@@ -539,21 +639,25 @@ class ScoltaContentGatherer {
     finally {
       // A hydrated node is 50 to 200 KB and the entity memory cache would
       // otherwise hold the whole corpus by the end of a build; the access
-      // control handler keeps one result per translation checked. Both are
+      // control handlers keep one result per translation checked, of this
+      // type and of every type a mapped reference pointed at. All are
       // process local. Nothing shared with web requests is invalidated: the
       // storage's resetCache() would also purge the persistent cache.entity
       // bin, and every page request would reload its entities.
       $this->entityMemoryCache->deleteAll();
-      $this->entityTypeManager->getAccessControlHandler($entityType)->resetCache();
+      foreach ([$entityType => TRUE] + $this->referencedTypes as $type => $unused) {
+        $this->entityTypeManager->getAccessControlHandler($type)->resetCache();
+      }
+      $this->referencedTypes = [];
     }
   }
 
   /**
-   * Say once per process why unchanged entities are being rendered again.
+   * Say once per access fingerprint why unchanged entities are rendered again.
    */
-  private function reportAccessChange(): void {
-    if (!$this->accessChangeReported) {
-      $this->accessChangeReported = TRUE;
+  private function reportAccessChange(string $fingerprint): void {
+    if ($this->reportedFingerprint !== $fingerprint) {
+      $this->reportedFingerprint = $fingerprint;
       $this->logger->notice('Re-rendering indexed content as --force would: the anonymous role\'s permissions or the installed modules changed since it was indexed, or it was indexed before access was recorded.');
     }
   }
@@ -1069,6 +1173,9 @@ class ScoltaContentGatherer {
           continue;
         }
         $target = $this->entityRepository->getTranslationFromContext($item->entity, $langcode);
+        if ($target) {
+          $this->referencedTypes[$target->getEntityTypeId()] = TRUE;
+        }
         if ($target && $target->access('view') && $this->labelIsViewable($target)) {
           $labels[] = $target->label();
         }
