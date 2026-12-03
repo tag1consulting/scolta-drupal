@@ -526,7 +526,7 @@ class ScoltaSettingsForm extends ConfigFormBase {
       '#title' => $this->t('Sortable field mappings'),
       '#default_value' => trim($sortableMappingDisplay),
       '#rows' => 4,
-      '#description' => $this->t('Auto-map entity fields to sortable dimensions during indexing. One <code>entity_field_name|dimension_name</code> per line. Example: <code>field_word_count|word_count</code>. Supports entity reference fields (resolves to label), numeric fields, and text fields. The hook <code>hook_scolta_content_item_alter()</code> can still override these values.'),
+      '#description' => $this->t('Auto-map entity fields to sortable dimensions during indexing. One <code>entity_field_name|dimension_name</code> per line. Example: <code>field_word_count|word_count</code>. Supports entity reference fields (resolves to label), numeric fields, and text fields. Sorting uses the first value. The hook <code>hook_scolta_content_item_alter()</code> can still override these values.'),
     ];
 
     $filterMappingRaw = $config->get('field_mappings.filters') ?? [];
@@ -539,7 +539,7 @@ class ScoltaSettingsForm extends ConfigFormBase {
       '#title' => $this->t('Filter field mappings'),
       '#default_value' => trim($filterMappingDisplay),
       '#rows' => 4,
-      '#description' => $this->t('Auto-map entity fields to filter dimensions during indexing. One <code>entity_field_name|dimension_name</code> per line. Example: <code>field_topics|topics</code>. Entity reference fields (e.g., taxonomy terms) resolve to the referenced entity label. Multi-value references are joined with commas.'),
+      '#description' => $this->t('Auto-map entity fields to filter dimensions during indexing. One <code>entity_field_name|dimension_name</code> per line. Example: <code>field_topics|topics</code>. Entity reference fields (e.g., taxonomy terms) resolve to the referenced entity label. Each value of a multi value field can match independently.'),
     ];
 
     $memoryBudgetConfig = MemoryBudgetConfig::load([
