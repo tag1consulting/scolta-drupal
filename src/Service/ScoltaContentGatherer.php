@@ -997,7 +997,7 @@ class ScoltaContentGatherer {
 
       foreach ($fieldMappings['sortable'] ?? [] as $fieldName => $dimension) {
         if ($translation->hasField($fieldName) && !$translation->get($fieldName)->isEmpty()) {
-          $value = $this->resolveFieldValue($translation->get($fieldName));
+          $value = $this->resolveSortValue($translation->get($fieldName));
           if ($value !== NULL) {
             $autoSortable[$dimension] = $value;
           }
@@ -1006,7 +1006,7 @@ class ScoltaContentGatherer {
 
       foreach ($fieldMappings['filters'] ?? [] as $fieldName => $dimension) {
         if ($translation->hasField($fieldName) && !$translation->get($fieldName)->isEmpty()) {
-          $value = $this->resolveFieldValue($translation->get($fieldName));
+          $value = $this->resolveFilterValue($translation->get($fieldName));
           if ($value !== NULL) {
             $autoFilters[$dimension] = $value;
           }
@@ -1029,37 +1029,57 @@ class ScoltaContentGatherer {
   }
 
   /**
-   * Extract a scalar value from a field item list for indexing.
-   *
-   * @return string|int|float|null
-   *   The resolved value, or NULL if the field cannot be resolved.
+   * Sorts by the first value in field delta order.
    */
-  private function resolveFieldValue(FieldItemListInterface $fieldItemList): string|int|float|null {
-    $fieldType = $fieldItemList->getFieldDefinition()->getType();
+  private function resolveSortValue(FieldItemListInterface $fieldItemList): string|int|float|null {
+    return $this->mappedFieldValues($fieldItemList)->current();
+  }
 
+  /**
+   * Collects filter values, keeping single values scalar.
+   *
+   * @return list<string|int|float>|string|int|float|null
+   *   The values to index, or NULL if the dimension has no value.
+   */
+  private function resolveFilterValue(FieldItemListInterface $fieldItemList): array|string|int|float|null {
+    $values = [];
+    foreach ($this->mappedFieldValues($fieldItemList) as $value) {
+      if ($value !== NULL) {
+        $values[] = $value;
+      }
+    }
+    return count($values) > 1 ? $values : ($values[0] ?? NULL);
+  }
+
+  /**
+   * Yields distinct reference labels or the typed value of each field item.
+   *
+   * @return \Generator<int, string|int|float|null>
+   *   Mapped values in field delta order.
+   */
+  private function mappedFieldValues(FieldItemListInterface $fieldItemList): \Generator {
+    $fieldType = $fieldItemList->getFieldDefinition()->getType();
     if (in_array($fieldType, ['entity_reference', 'entity_reference_revisions'], TRUE)) {
-      $labels = [];
+      $seen = [];
       foreach ($fieldItemList as $item) {
-        if ($item->entity) {
-          $labels[] = $item->entity->label();
+        $label = (string) $item->entity?->label();
+        if ($label !== '' && !isset($seen[$label])) {
+          $seen[$label] = TRUE;
+          yield $label;
         }
       }
-      if (empty($labels)) {
-        return NULL;
-      }
-      return count($labels) === 1 ? $labels[0] : implode(', ', $labels);
+      return;
     }
 
-    if (in_array($fieldType, ['integer', 'decimal', 'float'], TRUE)) {
-      $value = $fieldItemList->first()?->value;
-      if ($value === NULL) {
-        return NULL;
-      }
-      return $fieldType === 'integer' ? (int) $value : (float) $value;
+    foreach ($fieldItemList as $item) {
+      $value = $item->value;
+      yield match (TRUE) {
+        $value === NULL => NULL,
+        $fieldType === 'integer' => (int) $value,
+        $fieldType === 'decimal', $fieldType === 'float' => (float) $value,
+        default => (string) $value,
+      };
     }
-
-    $value = $fieldItemList->first()?->value;
-    return $value !== NULL ? (string) $value : NULL;
   }
 
 }
