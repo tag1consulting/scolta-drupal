@@ -14,7 +14,7 @@ use Drupal\taxonomy\TermInterface;
  * Implements hook_taxonomy_term_access().
  */
 function scolta_access_test_taxonomy_term_access(TermInterface $term, $operation, AccountInterface $account) {
-  return AccessResult::forbiddenIf($operation === 'view' && $account->isAnonymous() && $term->label() === 'Restricted term' && \Drupal::state()->get('scolta_access_test.restrict'))
+  return AccessResult::forbiddenIf($operation === 'view' && $account->isAnonymous() && str_starts_with($term->label(), 'Restricted term') && \Drupal::state()->get('scolta_access_test.hide_term'))
     ->setCacheMaxAge(0);
 }
 
@@ -22,6 +22,6 @@ function scolta_access_test_taxonomy_term_access(TermInterface $term, $operation
  * Implements hook_entity_field_access().
  */
 function scolta_access_test_entity_field_access($operation, FieldDefinitionInterface $definition, AccountInterface $account) {
-  return AccessResult::forbiddenIf($operation === 'view' && $account->isAnonymous() && $definition->getName() === 'field_note' && \Drupal::state()->get('scolta_access_test.restrict'))
+  return AccessResult::forbiddenIf($operation === 'view' && $account->isAnonymous() && $definition->getName() === 'field_note' && \Drupal::state()->get('scolta_access_test.hide_note'))
     ->setCacheMaxAge(0);
 }

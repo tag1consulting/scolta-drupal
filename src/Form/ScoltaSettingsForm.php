@@ -1718,16 +1718,8 @@ class ScoltaSettingsForm extends ConfigFormBase {
     // full corpus into memory. This prevents the "Index Now" button from
     // timing out on shared hosting at any corpus size.
     $idsByType = [];
-    foreach ($this->contentGatherer->entityTypes() as $entityType => $bundles) {
-      $definition = $this->entityTypeManager->getDefinition($entityType);
-      $query = $this->entityTypeManager->getStorage($entityType)->getQuery()->accessCheck(FALSE);
-      if ($definition->getKey('published')) {
-        $query->condition($definition->getKey('published'), 1);
-      }
-      if ($bundles && $definition->getKey('bundle')) {
-        $query->condition($definition->getKey('bundle'), $bundles, 'IN');
-      }
-      $ids = array_values($query->execute());
+    foreach (array_keys($this->contentGatherer->entityTypes()) as $entityType) {
+      $ids = $this->contentGatherer->publishedIdsInBundle($entityType);
       if ($ids) {
         $idsByType[$entityType] = $ids;
       }

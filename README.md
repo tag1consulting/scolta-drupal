@@ -426,9 +426,13 @@ Each entity is indexed as it renders in a view mode, the way Drupal's search mod
 
 When search should see something different from the page, create a `search_index` view mode for the entity type if it has none (*Structure › Display modes › View modes*), then enable it under *Custom display settings* on each bundle's *Manage display* tab and configure which fields it shows. A field left out of that display is left out of the index.
 
-Every entity is rendered as the anonymous user, so a field anonymous visitors may not view is never indexed, whoever runs the build, and in the site's default theme, so its templates apply when a build runs from drush or under the admin theme. Which entities are indexed is still decided by their published status, not by whether anonymous may view them. A translation whose render throws is logged to the `scolta` channel with its entity type, ID and language, and skipped; the rest of the build carries on.
+The public index includes only translations anonymous visitors can view, with text rendered in the site's default theme and mapped values drawn from fields and referenced labels they may view. An access change that neither saves the entity nor changes a node grant row, such as a role permission change, takes effect in the index at the next full build.
 
-Text that a referenced entity contributes, such as a taxonomy term's name in a Tags field, is stored with the referencing entity. Renaming the term reaches the index when the referencing entity is next saved or the index is rebuilt with `drush scolta:build --force`, not before.
+After updating a site that uses access control, run `drush scolta:build --force`. Once the build succeeds, run `drush scolta:cleanup` and verify that it removed the retired index directories, which can still contain previously exposed text.
+
+A translation whose render throws is logged to the `scolta` channel with its entity type, ID and language, and skipped; the rest of the build carries on.
+
+Text that a referenced entity contributes, such as a taxonomy term's name in a Tags field, is stored with the referencing entity. Changes to the term's label or its visibility reach that page when the referencing entity is reindexed or the next full build runs.
 
 #### Indexing more than one entity type
 

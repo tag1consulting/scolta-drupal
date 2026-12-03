@@ -1,5 +1,6 @@
 name: Scolta access test
 type: module
+core_version_requirement: ^10.5 || ^11
 description: Controls anonymous access to test fields and terms.
 package: Testing
 dependencies:

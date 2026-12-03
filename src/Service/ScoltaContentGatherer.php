@@ -8,9 +8,9 @@ use Drupal\Component\Render\PlainTextOutput;
 use Drupal\Core\Cache\MemoryCache\MemoryCacheInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Database\Connection;
-use Drupal\Core\Entity\EntityChangedInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityPublishedInterface;
+use Drupal\Core\Entity\EntityRepositoryInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\FieldableEntityInterface;
 use Drupal\Core\Entity\Query\QueryInterface;
@@ -34,13 +34,8 @@ use Tag1\Scolta\Index\TimestampManifest;
  * The Drush build, the settings form's batch and the queue worker all
  * delegate to this class so the query logic lives in one place.
  *
- * When a TimestampManifest is passed to gather(), entities whose changed
- * timestamp has not changed since the last build are yielded as
- * CachedContentReference objects instead of fully-loaded ContentItems. The
- * IndexBuildOrchestrator handles both types: it re-uses cached token data for
- * references and tokenizes from scratch for ContentItems. On a 44k-page site
- * with 10 changed pages this reduces rebuild time from minutes to seconds
- * because loadMultiple() is skipped for the 43,990 unchanged entities.
+ * A cached token reference is safe only after freshly rendering the public
+ * translation and checking that its indexable text still has the same hash.
  *
  * @since 1.0.0-rc1
  * @stability experimental
@@ -76,6 +71,8 @@ class ScoltaContentGatherer {
    *
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
+   * @param \Drupal\Core\Entity\EntityRepositoryInterface $entityRepository
+   *   Resolves referenced translations in the source language.
    * @param \Drupal\Core\Database\Connection $database
    *   The database connection (used for lightweight timestamp queries).
    * @param \Drupal\Core\Extension\ModuleHandlerInterface $moduleHandler
@@ -98,6 +95,7 @@ class ScoltaContentGatherer {
    */
   public function __construct(
     private readonly EntityTypeManagerInterface $entityTypeManager,
+    private readonly EntityRepositoryInterface $entityRepository,
     private readonly Connection $database,
     private readonly ModuleHandlerInterface $moduleHandler,
     private readonly ConfigFactoryInterface $configFactory,
@@ -128,14 +126,16 @@ class ScoltaContentGatherer {
    * @stability experimental
    */
   public function gatherCount(string $entityType, string $bundle): int {
-    $storage = $this->entityTypeManager->getStorage($entityType);
-    $query = $storage->getQuery()
-      ->accessCheck(FALSE)
-      ->count();
-    $this->publishedOnly($query, $entityType);
-    $this->bundlesOnly($query, $entityType, $bundle);
+    return $this->asAnonymous(function () use ($entityType, $bundle): int {
+      $storage = $this->entityTypeManager->getStorage($entityType);
+      $query = $storage->getQuery()
+        ->accessCheck(TRUE)
+        ->count();
+      $this->publishedOnly($query, $entityType);
+      $this->bundlesOnly($query, $entityType, $bundle);
 
-    return (int) $query->execute();
+      return (int) $query->execute();
+    });
   }
 
   /**
@@ -189,24 +189,10 @@ class ScoltaContentGatherer {
    * is greater than the last ID seen. IDs are fetched ID_PAGE_SIZE at a time
    * because an entity query costs the same whether it returns one row or five
    * hundred, while entities are still loaded LOAD_BATCH_SIZE at a time because
-   * that is a memory bound. When a TimestampManifest is provided and
-   * $force is false, entities whose changed timestamp matches the manifest are
-   * yielded as CachedContentReference objects without loading body content.
-   * Changed or new entities are fully loaded and yielded as ContentItem
-   * objects; the manifest is updated with their new timestamp and
-   * pre-computed content hash.
-   *
-   * $force suppresses the skip, not the record. Every entity this method loads
-   * is written back to the manifest whatever $force says, because put() is
-   * also what marks the entity seen, and pruneAndSave() deletes whatever was
-   * not seen. A build that loaded the whole corpus and recorded none of it
-   * therefore left the manifest empty and cost the NEXT build a second full
-   * gather.
-   *
-   * After each batch that loaded an entity, the process-local entity memory
-   * cache is emptied so peak RSS stays bounded regardless of corpus size. A
-   * batch the manifest answered in full loaded nothing and has nothing to
-   * release, so it skips that.
+   * that is a memory bound. A manifest reference can reuse tokens after the
+   * newly rendered text matches the previous hash. Field values and metadata
+   * always come from the current translation. Release the process-local
+   * entity cache after each batch.
    *
    * Callers must NOT convert this generator to an array — that restores
    * the pre-0.3.2 eager-load behaviour. Pass the generator directly to
@@ -230,8 +216,7 @@ class ScoltaContentGatherer {
    *   boundary may have had only some of its translations committed; the
    *   caller drops the ones it already has.
    * @param \Tag1\Scolta\Index\TimestampManifest|null $manifest
-   *   When provided, entities with matching timestamps are yielded as
-   *   CachedContentReference objects instead of loading their full body.
+   *   Permits token reuse after rendering and verifying the current text.
    * @param bool $force
    *   When true, load every entity rather than trusting any manifest entry.
    *   Affects only what is READ: the manifest is still written, so a forced
@@ -263,21 +248,23 @@ class ScoltaContentGatherer {
     $resumeBoundary = $resumeFromId !== NULL && $resumeFromId !== '' ? $resumeFromId : NULL;
 
     while (TRUE) {
-      $query = $storage->getQuery()
-        ->accessCheck(FALSE)
-        ->range(0, self::ID_PAGE_SIZE)
-        ->sort($idKey, 'ASC');
-      $this->publishedOnly($query, $entityType);
-      $this->bundlesOnly($query, $entityType, $bundle);
+      $idPage = $this->asAnonymous(function () use ($storage, $idKey, $lastId, $resumeBoundary, $entityType, $bundle): array {
+        $query = $storage->getQuery()
+          ->accessCheck(TRUE)
+          ->range(0, self::ID_PAGE_SIZE)
+          ->sort($idKey, 'ASC');
+        $this->publishedOnly($query, $entityType);
+        $this->bundlesOnly($query, $entityType, $bundle);
 
-      if ($lastId !== NULL) {
-        $query->condition($idKey, $lastId, '>');
-      }
-      elseif ($resumeBoundary !== NULL) {
-        $query->condition($idKey, $resumeBoundary, '>=');
-      }
+        if ($lastId !== NULL) {
+          $query->condition($idKey, $lastId, '>');
+        }
+        elseif ($resumeBoundary !== NULL) {
+          $query->condition($idKey, $resumeBoundary, '>=');
+        }
 
-      $idPage = $query->execute();
+        return $query->execute();
+      });
       if (empty($idPage)) {
         break;
       }
@@ -287,134 +274,16 @@ class ScoltaContentGatherer {
       $lastId = end($idPage);
       reset($idPage);
 
-      // One timestamp lookup per ID page rather than per load batch: it is a
-      // single direct SELECT over the data table and answers the skip question
-      // for every row in the page at once.
-      //
-      // Runs under --force too, even though --force skips nothing. These are
-      // the values written into the manifest, and they have to come from the
-      // same source a later build compares against. Left out, $entityTs falls
-      // through to buildContentItems(), which reads the changed time off the
-      // first translation carrying a body — a different value from this query's
-      // on any multilingual entity, so the entry a --force build wrote would
-      // never match and the corpus would re-gather forever. One SELECT per ID
-      // page is nothing beside loading every entity, which is what --force is.
+      // Read manifest timestamps once per ID page, including forced builds.
       $timestamps = $manifest !== NULL
         ? $this->getEntityTimestamps($entityType, array_values($idPage))
         : [];
 
       foreach (array_chunk($idPage, self::LOAD_BATCH_SIZE, TRUE) as $ids) {
-        $toLoad = [];
-        // Only the skip decision is gated on $force. Recording is not: see
-        // the put() below.
-        if ($manifest !== NULL && !$force) {
-          foreach ($ids as $id) {
-            $entityKey = self::entityKey($entityType, $id);
-            $entry = $manifest->get($entityKey);
-            if ($this->manifestEntryIsFresh($entry, (int) ($timestamps[$id] ?? 0))) {
-              // Entity unchanged — yield cached references, skip the full
-              // entity load.
-              foreach ($entry['items'] as $itemData) {
-                yield $this->cachedReference($entityKey, $itemData);
-              }
-            }
-            else {
-              $toLoad[] = $id;
-            }
-          }
+        foreach ($this->gatherBatch($entityType, $ids, $timestamps, $siteName, $manifest, $force) as $item) {
+          yield $item;
         }
-        else {
-          $toLoad = array_values($ids);
-        }
-
-        $loadedAnything = !empty($toLoad);
-
-        if ($loadedAnything) {
-          $entities = $storage->loadMultiple($toLoad);
-
-          // Process one entity at a time using array_shift so each entity
-          // object is released from $entities before we yield — the generator
-          // pauses at every yield, which would otherwise keep all loaded
-          // entities alive in the generator's stack frame simultaneously.
-          while ($entities) {
-            $entity = array_shift($entities);
-
-            if (!$entity instanceof FieldableEntityInterface) {
-              unset($entity);
-              continue;
-            }
-
-            $entityKey = self::entityKey($entityType, $entity->id());
-            $entityTs = (int) ($timestamps[$entity->id()] ?? 0);
-            $itemsForManifest = [];
-
-            [$contentItems, $entityTs] = $this->buildContentItems($entity, $siteName, $entityTs);
-
-            foreach ($contentItems as $contentItem) {
-              // Recorded on every build, --force included. put() also marks the
-              // entity seen, and seen is what pruneAndSave() spares: a build
-              // that loads the whole corpus and records none of it leaves every
-              // entry unseen, so the prune empties the manifest and the next
-              // build has nothing to be incremental against.
-              if ($manifest !== NULL) {
-                $hash = PhpIndexer::contentHash($contentItem);
-                $itemsForManifest[] = [
-                  'hash'     => $hash,
-                  'id'       => $contentItem->id,
-                  'url'      => $contentItem->url,
-                  'date'     => $contentItem->date,
-                  'siteName' => $contentItem->siteName,
-                  'language' => $contentItem->language,
-                  'filters'  => $contentItem->filters,
-                  'sortable' => $contentItem->sortable,
-                  'metadata' => $contentItem->metadata,
-                ];
-              }
-
-              yield $contentItem;
-            }
-
-            if ($manifest !== NULL && !empty($itemsForManifest)) {
-              $manifest->put($entityKey, $entityTs, $itemsForManifest);
-            }
-
-            unset($entity);
-          }
-        }
-
-        $this->releaseBatch($loadedAnything);
       }
-    }
-  }
-
-  /**
-   * Release the memory a batch of loaded entities left behind.
-   *
-   * A hydrated node is 50-200 KB and entity.memory_cache would otherwise hold
-   * the whole corpus by the end of a build, so it is emptied after every batch
-   * that loaded something. That is the only release. Indexing is a read-only
-   * walk, so nothing here may invalidate anything shared with web requests:
-   * the storage's resetCache(), which used to run here, also deletes the batch
-   * from the persistent cache.entity bin and invalidates its revision tags, so
-   * every page request during and after a full build reloaded its nodes from
-   * the database. A global drupal_static_reset() ran here too, emptying every
-   * static in the process (term and media storage statics, alias lookups,
-   * field definitions, whatever hook_scolta_content_item_alter() memoizes)
-   * once per ten entities, followed by a forced gc_collect_cycles() at ~8 ms
-   * per call against a large heap. Measured over a 3,000-node walk with
-   * aliases, the statics grew by about 1 MB in total (the alias manager's
-   * maps: 111 KB) and a reset at the end freed nothing the memory cache
-   * release had not, so neither is done.
-   *
-   * Skippable when nothing was loaded: on a warm build the timestamp manifest
-   * answers most batches without touching entity storage.
-   *
-   * @param bool $loadedAnything
-   *   Whether this batch loaded any entity.
-   */
-  private function releaseBatch(bool $loadedAnything): void {
-    if ($loadedAnything) {
-      $this->entityMemoryCache->deleteAll();
     }
   }
 
@@ -480,10 +349,7 @@ class ScoltaContentGatherer {
    * @param string $siteName
    *   The site name used in the ContentItem metadata.
    * @param \Tag1\Scolta\Index\TimestampManifest|null $manifest
-   *   When provided, entities whose changed timestamp still matches the
-   *   manifest are yielded as CachedContentReference objects instead of being
-   *   loaded, exactly as in gather(). Optional and last so existing callers
-   *   keep working unchanged.
+   *   Permits token reuse after rendering and verifying the current text.
    * @param bool $force
    *   When true, load every entity rather than trusting any manifest entry.
    *   Affects only what is READ: the manifest is still written, so a forced
@@ -498,78 +364,71 @@ class ScoltaContentGatherer {
    * @stability experimental
    */
   public function gatherByIds(string $entityType, array $ids, string $siteName, ?TimestampManifest $manifest = NULL, bool $force = FALSE): \Generator {
-    $storage = $this->entityTypeManager->getStorage($entityType);
-
-    foreach (array_chunk($ids, 10) as $chunk) {
-      // Queried whenever there is a manifest to write, not only when the skip
-      // decision needs it — the stored timestamp has to come from the same
-      // source a later build reads it back with. See gather() for what a
-      // mismatch costs.
-      $timestamps = $manifest !== NULL
-        ? $this->getEntityTimestamps($entityType, array_values($chunk))
-        : [];
-      $toLoad = $chunk;
-
-      // Only the skip decision is gated on $force.
-      if ($manifest !== NULL && !$force) {
-        $toLoad = [];
-        foreach ($chunk as $id) {
-          $entityKey = self::entityKey($entityType, $id);
-          $entry = $manifest->get($entityKey);
-          if ($this->manifestEntryIsFresh($entry, (int) ($timestamps[$id] ?? 0))) {
-            foreach ($entry['items'] as $itemData) {
-              yield $this->cachedReference($entityKey, $itemData);
-            }
-          }
-          else {
-            $toLoad[] = $id;
-          }
+    foreach (array_chunk($ids, self::ID_PAGE_SIZE) as $page) {
+      $allowed = array_intersect($page, $this->publishedIds($entityType, $page));
+      $timestamps = $manifest !== NULL ? $this->getEntityTimestamps($entityType, $allowed) : [];
+      foreach (array_chunk($allowed, self::LOAD_BATCH_SIZE) as $batch) {
+        foreach ($this->gatherBatch($entityType, $batch, $timestamps, $siteName, $manifest, $force) as $item) {
+          yield $item;
         }
       }
+    }
+  }
 
-      $loadedAnything = !empty($toLoad);
-      $entities = $loadedAnything ? $storage->loadMultiple($toLoad) : [];
-
-      while ($entities) {
-        $entity = array_shift($entities);
+  /**
+   * Gather a bounded batch and reuse tokens only for verified content.
+   */
+  private function gatherBatch(string $entityType, array $ids, array $timestamps, string $siteName, ?TimestampManifest $manifest, bool $force): \Generator {
+    if (!$ids) {
+      return;
+    }
+    $entities = $this->asAnonymous(fn() => $this->entityTypeManager->getStorage($entityType)->loadMultiple($ids));
+    try {
+      foreach ($entities as $entity) {
         if (!$entity instanceof FieldableEntityInterface) {
-          unset($entity);
+          continue;
+        }
+        $key = self::entityKey($entityType, $entity->id());
+        $timestamp = (int) ($timestamps[$entity->id()] ?? 0);
+        [$items, $timestamp] = $this->asAnonymous(fn() => $this->buildContentItems($entity, $siteName, $timestamp));
+        if ($manifest === NULL) {
+          foreach ($items as $item) {
+            yield $item;
+          }
           continue;
         }
 
-        $entityKey = self::entityKey($entityType, $entity->id());
-        $entityTs = (int) ($timestamps[$entity->id()] ?? 0);
-        $itemsForManifest = [];
-
-        [$contentItems, $entityTs] = $this->buildContentItems($entity, $siteName, $entityTs);
-        foreach ($contentItems as $contentItem) {
-          // Recorded on every build, --force included — put() is what marks the
-          // entity seen and spares it from pruneAndSave().
-          if ($manifest !== NULL) {
-            $itemsForManifest[] = [
-              'hash'     => PhpIndexer::contentHash($contentItem),
-              'id'       => $contentItem->id,
-              'url'      => $contentItem->url,
-              'date'     => $contentItem->date,
-              'siteName' => $contentItem->siteName,
-              'language' => $contentItem->language,
-              'filters'  => $contentItem->filters,
-              'sortable' => $contentItem->sortable,
-              'metadata' => $contentItem->metadata,
-            ];
-          }
-
-          yield $contentItem;
+        $entry = $force ? NULL : $manifest->get($key);
+        $previous = $this->manifestEntryIsFresh($entry, $timestamp)
+          ? array_column($entry['items'], NULL, 'id')
+          : [];
+        $records = [];
+        foreach ($items as $item) {
+          $record = [
+            'hash' => PhpIndexer::contentHash($item),
+            'id' => $item->id,
+            'url' => $item->url,
+            'date' => $item->date,
+            'siteName' => $item->siteName,
+            'language' => $item->language,
+            'filters' => $item->filters,
+            'sortable' => $item->sortable,
+            'metadata' => $item->metadata,
+          ];
+          $records[] = $record;
+          yield ($previous[$item->id]['hash'] ?? NULL) === $record['hash']
+            ? $this->cachedReference($key, $record)
+            : $item;
         }
-
-        if ($manifest !== NULL && !empty($itemsForManifest)) {
-          $manifest->put($entityKey, $entityTs, $itemsForManifest);
+        // For an unchanged record the token consumer marks it seen on a hit.
+        // Leave misses unseen so pruning can repair a lost token cache.
+        if ($entry === NULL || $entry['ts'] !== $timestamp || $entry['items'] !== $records) {
+          $manifest->put($key, $timestamp, $records);
         }
-
-        unset($entity);
       }
-
-      $this->releaseBatch($loadedAnything);
+    }
+    finally {
+      $this->entityMemoryCache->deleteAll();
     }
   }
 
@@ -639,17 +498,19 @@ class ScoltaContentGatherer {
       return [];
     }
 
-    $definition = $this->entityTypeManager->getDefinition($entityType);
-    $idKey = $definition->getKey('id');
+    return $this->asAnonymous(function () use ($entityType, $ids): array {
+      $definition = $this->entityTypeManager->getDefinition($entityType);
+      $idKey = $definition->getKey('id');
 
-    $query = $this->entityTypeManager->getStorage($entityType)->getQuery()
-      ->accessCheck(FALSE)
-      ->condition($idKey, array_values($ids), 'IN')
-      ->sort($idKey, 'ASC');
-    $this->publishedOnly($query, $entityType);
-    $this->bundlesOnly($query, $entityType, '');
+      $query = $this->entityTypeManager->getStorage($entityType)->getQuery()
+        ->accessCheck(TRUE)
+        ->condition($idKey, array_values($ids), 'IN')
+        ->sort($idKey, 'ASC');
+      $this->publishedOnly($query, $entityType);
+      $this->bundlesOnly($query, $entityType, '');
 
-    return array_values($query->execute());
+      return array_values($query->execute());
+    });
   }
 
   /**
@@ -670,14 +531,16 @@ class ScoltaContentGatherer {
    * @stability experimental
    */
   public function publishedIdsInBundle(string $entityType, string $bundle = ''): array {
-    $idKey = $this->entityTypeManager->getDefinition($entityType)->getKey('id');
-    $query = $this->entityTypeManager->getStorage($entityType)->getQuery()
-      ->accessCheck(FALSE)
-      ->sort($idKey, 'ASC');
-    $this->publishedOnly($query, $entityType);
-    $this->bundlesOnly($query, $entityType, $bundle);
+    return $this->asAnonymous(function () use ($entityType, $bundle): array {
+      $idKey = $this->entityTypeManager->getDefinition($entityType)->getKey('id');
+      $query = $this->entityTypeManager->getStorage($entityType)->getQuery()
+        ->accessCheck(TRUE)
+        ->sort($idKey, 'ASC');
+      $this->publishedOnly($query, $entityType);
+      $this->bundlesOnly($query, $entityType, $bundle);
 
-    return array_values($query->execute());
+      return array_values($query->execute());
+    });
   }
 
   /**
@@ -864,6 +727,19 @@ class ScoltaContentGatherer {
   }
 
   /**
+   * Run index queries and item construction with the public visitor's access.
+   */
+  private function asAnonymous(callable $callback): mixed {
+    $this->accountSwitcher->switchTo(new AnonymousUserSession());
+    try {
+      return $callback();
+    }
+    finally {
+      $this->accountSwitcher->switchBack();
+    }
+  }
+
+  /**
    * The view mode each entity is rendered in for the index.
    *
    * A bundle without an enabled display for it renders with its default
@@ -891,7 +767,6 @@ class ScoltaContentGatherer {
    */
   private function renderedText(FieldableEntityInterface $translation, string $langcode): string {
     $previousTheme = $this->themeManager->getActiveTheme();
-    $this->accountSwitcher->switchTo(new AnonymousUserSession());
     try {
       $defaultTheme = (string) $this->configFactory->get('system.theme')->get('default');
       $this->themeManager->setActiveTheme($this->themeInitialization->getActiveThemeByName($defaultTheme));
@@ -906,9 +781,15 @@ class ScoltaContentGatherer {
     }
     finally {
       $this->themeManager->setActiveTheme($previousTheme);
-      $this->accountSwitcher->switchBack();
     }
 
+    return $this->visibleText($html);
+  }
+
+  /**
+   * Extract visible text from rendered HTML.
+   */
+  private function visibleText(string $html): string {
     // Script and style bodies are code, not prose. Adjacent tags separate
     // words, as tags do in core search and Search API: compact templates emit
     // "</h3><p>" side by side, and stripping the tags alone glues the words.
@@ -947,6 +828,10 @@ class ScoltaContentGatherer {
         continue;
       }
 
+      if (!$translation->access('view') || !$this->labelIsViewable($translation)) {
+        continue;
+      }
+
       // The text is what the view mode shows, as Drupal's search module and
       // Search API index it, so prose in any field or in a component tree
       // (Canvas pages) is found without naming where each bundle keeps it.
@@ -968,13 +853,13 @@ class ScoltaContentGatherer {
         continue;
       }
 
-      if ($entityTs === 0) {
-        // Cast both branches: getChangedTime() has no declared return type
-        // and some implementations (group's Group entity) return the raw
-        // string from storage, which date() rejects under strict_types.
-        $entityTs = $translation instanceof EntityChangedInterface
-          ? (int) $translation->getChangedTime()
-          : (int) ($translation->get('changed')->value ?? 0);
+      $date = '';
+      if ($translation->hasField('changed') && $translation->get('changed')->access('view')) {
+        $changed = (int) $translation->get('changed')->value;
+        $date = date('Y-m-d', $changed);
+        if ($entityTs === 0) {
+          $entityTs = $changed;
+        }
       }
 
       $languages = $entity->getTranslationLanguages();
@@ -985,7 +870,7 @@ class ScoltaContentGatherer {
         title: $translation->label() ?: 'Untitled',
         bodyHtml: $body,
         url: $translation->toUrl()->toString(),
-        date: date('Y-m-d', $entityTs),
+        date: $date,
         siteName: $siteName,
         language: $langcode,
         metadata: ['type' => self::typeKey($entity)],
@@ -997,7 +882,7 @@ class ScoltaContentGatherer {
 
       foreach ($fieldMappings['sortable'] ?? [] as $fieldName => $dimension) {
         if ($translation->hasField($fieldName) && !$translation->get($fieldName)->isEmpty()) {
-          $value = $this->resolveFieldValue($translation->get($fieldName));
+          $value = $this->resolveFieldValue($translation->get($fieldName), $langcode);
           if ($value !== NULL) {
             $autoSortable[$dimension] = $value;
           }
@@ -1006,7 +891,7 @@ class ScoltaContentGatherer {
 
       foreach ($fieldMappings['filters'] ?? [] as $fieldName => $dimension) {
         if ($translation->hasField($fieldName) && !$translation->get($fieldName)->isEmpty()) {
-          $value = $this->resolveFieldValue($translation->get($fieldName));
+          $value = $this->resolveFieldValue($translation->get($fieldName), $langcode);
           if ($value !== NULL) {
             $autoFilters[$dimension] = $value;
           }
@@ -1029,19 +914,37 @@ class ScoltaContentGatherer {
   }
 
   /**
+   * Check access to the field supplying an entity label.
+   */
+  private function labelIsViewable(EntityInterface $entity): bool {
+    if (!$entity->access('view label')) {
+      return FALSE;
+    }
+    $field = $entity->getEntityType()->getKey('label');
+    return !$field || !$entity instanceof FieldableEntityInterface || $entity->get($field)->access('view');
+  }
+
+  /**
    * Extract a scalar value from a field item list for indexing.
    *
    * @return string|int|float|null
    *   The resolved value, or NULL if the field cannot be resolved.
    */
-  private function resolveFieldValue(FieldItemListInterface $fieldItemList): string|int|float|null {
+  private function resolveFieldValue(FieldItemListInterface $fieldItemList, string $langcode): string|int|float|null {
+    if (!$fieldItemList->access('view')) {
+      return NULL;
+    }
     $fieldType = $fieldItemList->getFieldDefinition()->getType();
 
     if (in_array($fieldType, ['entity_reference', 'entity_reference_revisions'], TRUE)) {
       $labels = [];
       foreach ($fieldItemList as $item) {
-        if ($item->entity) {
-          $labels[] = $item->entity->label();
+        if (!$item->entity) {
+          continue;
+        }
+        $target = $this->entityRepository->getTranslationFromContext($item->entity, $langcode);
+        if ($target && $target->access('view') && $this->labelIsViewable($target)) {
+          $labels[] = $target->label();
         }
       }
       if (empty($labels)) {
@@ -1056,6 +959,11 @@ class ScoltaContentGatherer {
         return NULL;
       }
       return $fieldType === 'integer' ? (int) $value : (float) $value;
+    }
+
+    if (in_array($fieldType, ['text', 'text_long', 'text_with_summary'], TRUE)) {
+      $text = $this->visibleText((string) $fieldItemList->first()?->get('processed')->getValue());
+      return $text === '' ? NULL : $text;
     }
 
     $value = $fieldItemList->first()?->value;

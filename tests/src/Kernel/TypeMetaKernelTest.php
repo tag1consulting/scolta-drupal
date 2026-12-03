@@ -34,7 +34,8 @@ class TypeMetaKernelTest extends KernelTestBase {
     parent::setUp();
     $this->installEntitySchema('node');
     $this->installEntitySchema('user');
-    $this->installConfig(['system', 'scolta', 'field', 'node', 'filter']);
+    $this->installConfig(['system', 'user', 'scolta', 'field', 'node', 'filter']);
+    user_role_grant_permissions('anonymous', ['access content']);
     $this->installSchema('node', ['node_access']);
     $this->createContentType(['type' => 'article']);
   }

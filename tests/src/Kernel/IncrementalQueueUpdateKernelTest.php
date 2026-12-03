@@ -64,7 +64,8 @@ class IncrementalQueueUpdateKernelTest extends KernelTestBase {
     $this->installEntitySchema('user');
     $this->installSchema('node', ['node_access']);
     $this->installSchema('dblog', ['watchdog']);
-    $this->installConfig(['system', 'scolta', 'field', 'node', 'filter']);
+    $this->installConfig(['system', 'user', 'scolta', 'field', 'node', 'filter']);
+    user_role_grant_permissions('anonymous', ['access content']);
 
     // KernelTestBase mounts public:// on a vfsStream virtual filesystem, and
     // its own realpath() is a vfs:// URI — still stream-wrapper syntax, which
@@ -109,16 +110,24 @@ class IncrementalQueueUpdateKernelTest extends KernelTestBase {
    */
   public function testPrivateNodeRemoved(): void {
     $this->enableModules(['node_access_test']);
+    $this->container->get('database')->delete('node_access')->condition('nid', 0)->execute();
     \Drupal::state()->set('node_access_test.private', TRUE);
     \Drupal\field\Entity\FieldStorageConfig::create([
-      'field_name' => 'private', 'entity_type' => 'node', 'type' => 'integer',
+      'field_name' => 'private',
+      'entity_type' => 'node',
+      'type' => 'integer',
     ])->save();
     \Drupal\field\Entity\FieldConfig::create([
-      'field_name' => 'private', 'entity_type' => 'node', 'bundle' => 'article', 'label' => 'Private',
+      'field_name' => 'private',
+      'entity_type' => 'node',
+      'bundle' => 'article',
+      'label' => 'Private',
     ])->save();
     $this->assertStringContainsStringInArray('article number 8 about zebras', $this->fragmentContents(), 'Public article is indexed.');
     $node = Node::load($this->nids[7]);
-    $node->setOwnerId(1)->set('private', 1)->save();
+    $author = $this->container->get('entity_type.manager')->getStorage('user')->create(['name' => 'Author']);
+    $author->save();
+    $node->setOwnerId($author->id())->set('private', 1)->save();
     $this->drainOneQueueItem();
     $this->assertStringNotContainsStringInArray('article number 8 about zebras', $this->fragmentContents(), 'Revoking access removes the article.');
     $this->assertTrue($this->loggedMessageMatching('%updated incrementally%'));

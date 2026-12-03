@@ -57,7 +57,8 @@ class InspectCommandKernelTest extends KernelTestBase {
     $this->installEntitySchema('user');
     $this->installSchema('node', ['node_access']);
     $this->installSchema('dblog', ['watchdog']);
-    $this->installConfig(['system', 'scolta', 'field', 'node', 'filter']);
+    $this->installConfig(['system', 'user', 'scolta', 'field', 'node', 'filter']);
+    user_role_grant_permissions('anonymous', ['access content']);
 
     $this->dir = sys_get_temp_dir() . '/scolta-inspect-test-' . uniqid();
     mkdir($this->dir, 0755, TRUE);

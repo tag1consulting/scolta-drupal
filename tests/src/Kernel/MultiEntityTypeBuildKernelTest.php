@@ -51,7 +51,8 @@ class MultiEntityTypeBuildKernelTest extends KernelTestBase {
     $this->installEntitySchema('taxonomy_term');
     $this->installSchema('node', ['node_access']);
     $this->installSchema('dblog', ['watchdog']);
-    $this->installConfig(['system', 'scolta', 'field', 'node', 'filter']);
+    $this->installConfig(['system', 'user', 'scolta', 'field', 'node', 'filter']);
+    user_role_grant_permissions('anonymous', ['access content']);
 
     // A real directory: scolta-php's FilesystemDriver rejects vfs:// URIs.
     $this->indexRoot = sys_get_temp_dir() . '/scolta-multi-type-' . uniqid();
