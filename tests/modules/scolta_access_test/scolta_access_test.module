@@ -1,0 +1,27 @@
+<?php
+
+/**
+ * @file
+ * Access rules for testing changes independent of an entity save.
+ */
+
+use Drupal\Core\Access\AccessResult;
+use Drupal\Core\Field\FieldDefinitionInterface;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\taxonomy\TermInterface;
+
+/**
+ * Implements hook_taxonomy_term_access().
+ */
+function scolta_access_test_taxonomy_term_access(TermInterface $term, $operation, AccountInterface $account) {
+  return AccessResult::forbiddenIf($operation === 'view' && $account->isAnonymous() && $term->label() === 'Restricted term' && \Drupal::state()->get('scolta_access_test.restrict'))
+    ->setCacheMaxAge(0);
+}
+
+/**
+ * Implements hook_entity_field_access().
+ */
+function scolta_access_test_entity_field_access($operation, FieldDefinitionInterface $definition, AccountInterface $account) {
+  return AccessResult::forbiddenIf($operation === 'view' && $account->isAnonymous() && $definition->getName() === 'field_note' && \Drupal::state()->get('scolta_access_test.restrict'))
+    ->setCacheMaxAge(0);
+}

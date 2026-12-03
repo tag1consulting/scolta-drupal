@@ -1,0 +1,6 @@
+name: Scolta access test
+type: module
+description: Controls anonymous access to test fields and terms.
+package: Testing
+dependencies:
+  - drupal:taxonomy

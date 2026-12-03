@@ -105,6 +105,26 @@ class IncrementalQueueUpdateKernelTest extends KernelTestBase {
   }
 
   /**
+   * A published node that loses its public grant leaves the live index.
+   */
+  public function testPrivateNodeRemoved(): void {
+    $this->enableModules(['node_access_test']);
+    \Drupal::state()->set('node_access_test.private', TRUE);
+    \Drupal\field\Entity\FieldStorageConfig::create([
+      'field_name' => 'private', 'entity_type' => 'node', 'type' => 'integer',
+    ])->save();
+    \Drupal\field\Entity\FieldConfig::create([
+      'field_name' => 'private', 'entity_type' => 'node', 'bundle' => 'article', 'label' => 'Private',
+    ])->save();
+    $this->assertStringContainsStringInArray('article number 8 about zebras', $this->fragmentContents(), 'Public article is indexed.');
+    $node = Node::load($this->nids[7]);
+    $node->setOwnerId(1)->set('private', 1)->save();
+    $this->drainOneQueueItem();
+    $this->assertStringNotContainsStringInArray('article number 8 about zebras', $this->fragmentContents(), 'Revoking access removes the article.');
+    $this->assertTrue($this->loggedMessageMatching('%updated incrementally%'));
+  }
+
+  /**
    * An edit reaches the index through the queue.
    */
   public function testEditReachesTheIndex(): void {
