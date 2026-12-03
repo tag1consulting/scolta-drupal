@@ -430,9 +430,13 @@ Every entity is rendered as the anonymous user, so a field anonymous visitors ma
 
 Text that a referenced entity contributes, such as a taxonomy term's name in a Tags field, is stored with the referencing entity. Renaming the term reaches the index when the referencing entity is next saved or the index is rebuilt with `drush scolta:build --force`, not before.
 
-#### Mapping fields for filtering and sorting
+#### Mapping fields for filter facets and sorting
 
-Under **Filter field mappings**, enter one `entity_field_name|dimension_name` per line. For example, `field_colors|color` lets visitors filter an item tagged red and blue by either color. References use distinct, nonempty labels in field order. List fields use their stored keys. A single filter value stays scalar. **Sortable field mappings** use the first value, or the first label for references.
+Field mappings feed the search page's filter facets and sort control. They do not change keyword search, which matches the text of each entity as rendered in the view mode above.
+
+Under **Filter field mappings**, enter one `entity_field_name|dimension_name` per line. For example, `field_colors|color` adds a color facet, and an item tagged red and blue matches when a visitor filters by either color. Each value of a multi value field is indexed separately. References use distinct, nonempty labels in field order. List fields use their stored keys. A single filter value stays scalar.
+
+Under **Sortable field mappings**, map a field that has one value per item, such as `field_word_count|word_count` or `field_primary_category|category`. A multi value field used for sorting uses its first value, or its first label for references.
 
 #### Indexing more than one entity type
 
