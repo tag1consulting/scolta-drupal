@@ -1,0 +1,326 @@
+name: ddev-worktree
+services:
+  db:
+    restart: 'no'
+    container_name: ddev-worktree-db
+    cap_add:
+      - SYS_NICE
+    command: []
+    environment:
+      COLUMNS: "80"
+      DDEV_DATABASE: mariadb:11.8
+      DDEV_DATABASE_FAMILY: mysql
+      DDEV_GID: "20"
+      DDEV_GOARCH: arm64
+      DDEV_GOOS: darwin
+      DDEV_HOSTNAME: worktree.ddev.site
+      DDEV_PHP_VERSION: "8.4"
+      DDEV_PRIMARY_URL: https://worktree.ddev.site
+      DDEV_PRIMARY_URL_PORT: "443"
+      DDEV_PRIMARY_URL_WITHOUT_PORT: https://worktree.ddev.site
+      DDEV_PROJECT: worktree
+      DDEV_PROJECT_TYPE: drupal11
+      DDEV_ROUTER_HTTP_PORT: "80"
+      DDEV_ROUTER_HTTPS_PORT: "443"
+      DDEV_SCHEME: https
+      DDEV_SITENAME: worktree
+      DDEV_TLD: ddev.site
+      DDEV_UID: "501"
+      DDEV_USER: jandrews
+      DDEV_VERSION: v1.25.5
+      DOCKER_IP: 127.0.0.1
+      HOST_DOCKER_INTERNAL_IP: ""
+      IS_DDEV_PROJECT: "true"
+      LINES: "24"
+      MYSQL_HISTFILE: /mnt/ddev-global-cache/mysqlhistory/worktree-db/mysql_history
+      PGDATABASE: db
+      PGHOST: 127.0.0.1
+      PGPASSWORD: db
+      PGUSER: db
+      POSTGRES_DB: db
+      POSTGRES_PASSWORD: db
+      POSTGRES_USER: db
+      TZ: Europe/Rome
+      USER: jandrews
+    hostname: worktree-db
+    image: ddev/ddev-dbserver-mariadb-11.8:v1.25.5-worktree-built
+    labels:
+      com.ddev.app-type: drupal11
+      com.ddev.approot: /Users/jandrews/jesse-runs/runs/SA4/worktree
+      com.ddev.platform: ddev
+      com.ddev.site-name: worktree
+      com.ddev.webtag: 3f9fdba839
+    networks:
+      ddev_default: null
+      default: null
+    stop_grace_period: 1m0s
+    user: '501:20'
+    volumes:
+      - type: volume
+        source: database
+        target: /var/lib/mysql
+        volume:
+          nocopy: true
+      - type: bind
+        source: /Users/jandrews/jesse-runs/runs/SA4/worktree/.ddev
+        target: /mnt/ddev_config
+        bind: {}
+      - type: bind
+        source: /Users/jandrews/jesse-runs/runs/SA4/worktree/.ddev/db_snapshots
+        target: /mnt/snapshots
+        bind: {}
+      - type: volume
+        source: ddev-global-cache
+        target: /mnt/ddev-global-cache
+        volume: {}
+    working_dir: /home/jandrews
+    build:
+      context: /Users/jandrews/jesse-runs/runs/SA4/worktree/.ddev/.dbimageBuild
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: ddev/ddev-dbserver-mariadb-11.8:v1.25.5
+        gid: "20"
+        uid: "501"
+        username: jandrews
+      labels:
+        com.ddev.app-type: drupal11
+        com.ddev.approot: /Users/jandrews/jesse-runs/runs/SA4/worktree
+        com.ddev.platform: ddev
+        com.ddev.site-name: worktree
+        com.ddev.webtag: 3f9fdba839
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /healthcheck.sh
+      timeout: 1m10s
+      interval: 1s
+      retries: 70
+      start_period: 2m0s
+      start_interval: 1s
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 3306
+        published: "22436"
+        protocol: tcp
+  web:
+    restart: 'no'
+    container_name: ddev-worktree-web
+    cap_add:
+      - SYS_PTRACE
+    command:
+      - /pre-start.sh
+    environment:
+      BROWSERTEST_OUTPUT_BASE_URL: https://worktree.ddev.site
+      BROWSERTEST_OUTPUT_DIRECTORY: /tmp
+      COLUMNS: "80"
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+      COREPACK_HOME: /mnt/ddev-global-cache/corepack
+      DDEV_APPROOT: /var/www/html
+      DDEV_COMPOSER_ROOT: /var/www/html
+      DDEV_DATABASE: mariadb:11.8
+      DDEV_DATABASE_FAMILY: mysql
+      DDEV_DOCROOT: web
+      DDEV_FILES_DIR: /var/www/html/web/sites/default/files
+      DDEV_FILES_DIRS: /var/www/html/web/sites/default/files
+      DDEV_GID: "20"
+      DDEV_GOARCH: arm64
+      DDEV_GOOS: darwin
+      DDEV_HOSTNAME: worktree.ddev.site
+      DDEV_MUTAGEN_ENABLED: "true"
+      DDEV_PHP_VERSION: "8.4"
+      DDEV_PRIMARY_URL: https://worktree.ddev.site
+      DDEV_PRIMARY_URL_PORT: "443"
+      DDEV_PRIMARY_URL_WITHOUT_PORT: https://worktree.ddev.site
+      DDEV_PROJECT: worktree
+      DDEV_PROJECT_TYPE: drupal11
+      DDEV_ROUTER_HTTP_PORT: "80"
+      DDEV_ROUTER_HTTPS_PORT: "443"
+      DDEV_SCHEME: https
+      DDEV_SITENAME: worktree
+      DDEV_TLD: ddev.site
+      DDEV_UID: "501"
+      DDEV_USER: jandrews
+      DDEV_VERSION: v1.25.5
+      DDEV_WEB_ENTRYPOINT: /mnt/ddev_config/web-entrypoint.d
+      DDEV_WEBSERVER_TYPE: nginx-fpm
+      DDEV_XDEBUG_ENABLED: "false"
+      DDEV_XHPROF_MODE: xhgui
+      DEPLOY_NAME: local
+      DOCKER_IP: 127.0.0.1
+      DOCROOT: web
+      DRUPAL_PROJECTS_PATH: modules/custom
+      DRUSH_OPTIONS_URI: https://worktree.ddev.site
+      HOST_DOCKER_INTERNAL_IP: ""
+      HTTP_EXPOSE: 80:80,8025:8025
+      HTTPS_EXPOSE: 443:80,8026:8025
+      IGNORE_PROJECT_DRUPAL_CORE_VERSION: "1"
+      IS_DDEV_PROJECT: "true"
+      LINES: "24"
+      MYSQL_HISTFILE: /mnt/ddev-global-cache/mysqlhistory/worktree-web/mysql_history
+      N_CACHE_PREFIX: /mnt/ddev-global-cache/n_prefix/worktree-web
+      N_PREFIX: /usr/local/n
+      NODE_EXTRA_CA_CERTS: /mnt/ddev-global-cache/mkcert/rootCA.pem
+      PGDATABASE: db
+      PGHOST: db
+      PGPASSWORD: db
+      PGUSER: db
+      PHP_IDE_CONFIG: serverName=worktree.ddev.site
+      SIMPLETEST_BASE_URL: http://web
+      SIMPLETEST_DB: mysql://db:db@db/db
+      SSH_AUTH_SOCK: /home/.ssh-agent/socket
+      TZ: Europe/Rome
+      USER: jandrews
+      VIRTUAL_HOST: worktree.ddev.site
+      npm_config_cache: /mnt/ddev-global-cache/npm
+    group_add:
+      - "0"
+    hostname: worktree-web
+    image: ddev/ddev-webserver:v1.25.5-worktree-built
+    labels:
+      com.ddev.app-type: drupal11
+      com.ddev.approot: /Users/jandrews/jesse-runs/runs/SA4/worktree
+      com.ddev.platform: ddev
+      com.ddev.site-name: worktree
+      com.ddev.webtag: 3f9fdba839
+    networks:
+      ddev_default: null
+      default: null
+    user: '501:20'
+    volumes:
+      - type: volume
+        source: project_mutagen
+        target: /var/www
+        volume:
+          nocopy: true
+      - type: bind
+        source: /Users/jandrews/jesse-runs/runs/SA4/worktree/.ddev
+        target: /mnt/ddev_config
+        read_only: true
+        bind: {}
+      - type: volume
+        source: ddev-global-cache
+        target: /mnt/ddev-global-cache
+        volume: {}
+      - type: volume
+        source: ddev-ssh-agent_socket_dir
+        target: /home/.ssh-agent
+        volume: {}
+      - type: bind
+        source: /Users/jandrews/jesse-runs/runs/SA4/scolta-php
+        target: /var/www/scolta-php
+        bind: {}
+    working_dir: /var/www/html/
+    build:
+      context: /Users/jandrews/jesse-runs/runs/SA4/worktree/.ddev/.webimageBuild
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: ddev/ddev-webserver:v1.25.5
+        DDEV_DATABASE: mariadb:11.8
+        DDEV_PHP_VERSION: "8.4"
+        gid: "20"
+        uid: "501"
+        username: jandrews
+      labels:
+        com.ddev.app-type: drupal11
+        com.ddev.approot: /Users/jandrews/jesse-runs/runs/SA4/worktree
+        com.ddev.platform: ddev
+        com.ddev.site-name: worktree
+        com.ddev.webtag: 3f9fdba839
+      secrets:
+        - source: github_token
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /healthcheck.sh
+      timeout: 1m10s
+      interval: 1s
+      retries: 70
+      start_period: 2m0s
+      start_interval: 1s
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 80
+        published: "27603"
+        protocol: tcp
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 443
+        published: "21392"
+        protocol: tcp
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 8025
+        published: "26158"
+        protocol: tcp
+  xhgui:
+    profiles:
+      - xhgui
+    restart: 'no'
+    container_name: ddev-worktree-xhgui
+    environment:
+      DDEV_DATABASE_FAMILY: mysql
+      HOST_DOCKER_INTERNAL_IP: ""
+      HTTP_EXPOSE: 8143:80
+      HTTPS_EXPOSE: 8142:80
+      TZ: Europe/Rome
+      VIRTUAL_HOST: worktree.ddev.site
+      XHGUI_PDO_PASS: db
+      XHGUI_PDO_USER: db
+      XHGUI_SAVE_HANDLER: pdo
+    hostname: worktree-xhgui
+    image: ddev/ddev-xhgui:v1.25.5
+    labels:
+      com.ddev.app-type: drupal11
+      com.ddev.approot: /Users/jandrews/jesse-runs/runs/SA4/worktree
+      com.ddev.platform: ddev
+      com.ddev.site-name: worktree
+      com.ddev.webtag: 3f9fdba839
+    networks:
+      ddev_default: null
+      default: null
+    depends_on:
+      db:
+        condition: service_started
+        required: true
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /healthcheck.sh
+      timeout: 1m10s
+      interval: 1s
+      retries: 70
+      start_period: 2m0s
+      start_interval: 1s
+    x-ddev:
+      describe-url-port: 'Launch: ddev xhgui'
+networks:
+  ddev_default:
+    name: ddev_default
+    external: true
+  default:
+    name: ddev-worktree_default
+    labels:
+      com.ddev.app-type: drupal11
+      com.ddev.approot: /Users/jandrews/jesse-runs/runs/SA4/worktree
+      com.ddev.platform: ddev
+      com.ddev.site-name: worktree
+      com.ddev.webtag: 3f9fdba839
+volumes:
+  database:
+    name: worktree-mariadb
+    external: true
+  ddev-global-cache:
+    name: ddev-global-cache
+    external: true
+  ddev-ssh-agent_socket_dir:
+    name: ddev-ssh-agent_socket_dir
+    external: true
+  project_mutagen:
+    name: worktree_project_mutagen
+    external: true
+secrets:
+  github_token:
+    name: ddev-worktree_github_token
+    environment: DDEV_BUILD_GITHUB_TOKEN
