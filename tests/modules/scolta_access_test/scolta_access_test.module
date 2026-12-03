@@ -1,0 +1,42 @@
+<?php
+
+/**
+ * @file
+ * Access rules for testing changes independent of an entity save.
+ */
+
+use Drupal\Core\Access\AccessResult;
+use Drupal\Core\Field\FieldDefinitionInterface;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\taxonomy\TermInterface;
+
+/**
+ * Implements hook_taxonomy_term_access().
+ */
+function scolta_access_test_taxonomy_term_access(TermInterface $term, $operation, AccountInterface $account) {
+  return AccessResult::forbiddenIf($operation === 'view' && $account->isAnonymous() && str_starts_with($term->label(), 'Restricted term') && \Drupal::state()->get('scolta_access_test.hide_term'))
+    ->setCacheMaxAge(0);
+}
+
+/**
+ * Implements hook_entity_field_access().
+ */
+function scolta_access_test_entity_field_access($operation, FieldDefinitionInterface $definition, AccountInterface $account) {
+  if ($operation === 'view' && $definition->getName() === 'field_secret') {
+    return AccessResult::forbiddenIf(!$account->hasPermission('view scolta access test secret'))->cachePerPermissions();
+  }
+  return AccessResult::forbiddenIf($operation === 'view' && $account->isAnonymous() && $definition->getName() === 'field_note' && \Drupal::state()->get('scolta_access_test.hide_note'))
+    ->setCacheMaxAge(0);
+}
+
+/**
+ * Implements hook_entity_load().
+ *
+ * Records every entity loaded, for tests asserting that a walk loaded none.
+ */
+function scolta_access_test_entity_load(array $entities, $entity_type_id) {
+  $loaded = &drupal_static(__FUNCTION__, []);
+  foreach (array_keys($entities) as $id) {
+    $loaded[] = $entity_type_id . ':' . $id;
+  }
+}

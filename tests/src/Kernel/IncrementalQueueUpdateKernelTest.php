@@ -64,7 +64,8 @@ class IncrementalQueueUpdateKernelTest extends KernelTestBase {
     $this->installEntitySchema('user');
     $this->installSchema('node', ['node_access']);
     $this->installSchema('dblog', ['watchdog']);
-    $this->installConfig(['system', 'scolta', 'field', 'node', 'filter']);
+    $this->installConfig(['system', 'user', 'scolta', 'field', 'node', 'filter']);
+    user_role_grant_permissions('anonymous', ['access content']);
 
     // KernelTestBase mounts public:// on a vfsStream virtual filesystem, and
     // its own realpath() is a vfs:// URI — still stream-wrapper syntax, which

@@ -45,7 +45,8 @@ class ViewModeKernelTest extends KernelTestBase {
     $this->installEntitySchema('user');
     $this->installSchema('node', ['node_access']);
     $this->installSchema('dblog', ['watchdog']);
-    $this->installConfig(['system', 'scolta', 'field', 'node', 'filter']);
+    $this->installConfig(['system', 'user', 'scolta', 'field', 'node', 'filter']);
+    user_role_grant_permissions('anonymous', ['access content']);
 
     // Articles show body, a teaser line and a staff note by default; their
     // search_index display leaves the teaser line out.

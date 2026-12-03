@@ -426,9 +426,17 @@ Each entity is indexed as it renders in a view mode, the way Drupal's search mod
 
 When search should see something different from the page, create a `search_index` view mode for the entity type if it has none (*Structure › Display modes › View modes*), then enable it under *Custom display settings* on each bundle's *Manage display* tab and configure which fields it shows. A field left out of that display is left out of the index.
 
-Every entity is rendered as the anonymous user, so a field anonymous visitors may not view is never indexed, whoever runs the build, and in the site's default theme, so its templates apply when a build runs from drush or under the admin theme. Which entities are indexed is still decided by their published status, not by whether anonymous may view them. A translation whose render throws is logged to the `scolta` channel with its entity type, ID and language, and skipped; the rest of the build carries on.
+The public index includes only translations anonymous visitors can view, with text rendered in the site's default theme and mapped values drawn from fields and referenced labels they may view. A plain build skips every entity whose changed time is unchanged since the last build and reuses what it indexed then, so an access change reaches unchanged entities as follows:
 
-Text that a referenced entity contributes, such as a taxonomy term's name in a Tags field, is stored with the referencing entity. Renaming the term reaches the index when the referencing entity is next saved or the index is rebuilt with `drush scolta:build --force`, not before.
+- **A node grant row change** (an access module making a node private) applies on the next plain build. The build's ID query is access checked as anonymous, so a node anonymous may no longer view is dropped from the index. A translation whose own grant rows hide it is dropped the same way, while the rest of the node stays.
+- **A change to the anonymous role's permissions, or a module installed or uninstalled,** forces a full rebuild automatically. Every timestamp manifest entry records a fingerprint of both, and the next build renders every entity again, as `--force` would, and says so in its output.
+- **An access hook or field access rule whose own logic changes**, with no entity save, no grant row change and no permission or module change, still needs `drush scolta:build --force`. So does a change to the access of an entity another one inherits it from (a comment's host node, for an indexed comment), when the indexed entity itself is not saved.
+
+After updating a site that uses access control, run `drush scolta:build`. Manifest entries written by earlier releases carry no access fingerprint, so that build renders every entity again as anonymous without `--force`. Once the build succeeds, run `drush scolta:cleanup` and verify that it removed the retired index directories, which can still contain previously exposed text.
+
+A translation whose render throws is logged to the `scolta` channel with its entity type, ID and language, and skipped; the rest of the build carries on.
+
+Text that a referenced entity contributes, such as a taxonomy term's name in a Tags field, is stored with the referencing entity. Changes to the term's label or its visibility reach that page when the referencing entity is saved or reindexed (`drush scolta:reindex`), or on a `drush scolta:build --force`, not before.
 
 #### Indexing more than one entity type
 
