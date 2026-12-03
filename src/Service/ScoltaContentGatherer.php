@@ -22,6 +22,7 @@ use Drupal\Core\Session\AccountSwitcherInterface;
 use Drupal\Core\Session\AnonymousUserSession;
 use Drupal\Core\Theme\ThemeInitializationInterface;
 use Drupal\Core\Theme\ThemeManagerInterface;
+use Drupal\user\RoleInterface;
 use Psr\Log\LoggerInterface;
 use Tag1\Scolta\Export\ContentItem;
 use Tag1\Scolta\Index\CachedContentReference;
@@ -350,6 +351,7 @@ class ScoltaContentGatherer {
    */
   private function accessFingerprint(): string {
     $role = $this->entityTypeManager->getStorage('user_role')->load(AccountInterface::ANONYMOUS_ROLE);
+    $role = $role instanceof RoleInterface ? $role : NULL;
     $permissions = $role ? $role->getPermissions() : [];
     sort($permissions);
     $modules = array_keys($this->moduleHandler->getModuleList());
