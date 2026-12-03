@@ -430,6 +430,10 @@ Every entity is rendered as the anonymous user, so a field anonymous visitors ma
 
 Text that a referenced entity contributes, such as a taxonomy term's name in a Tags field, is stored with the referencing entity. Renaming the term reaches the index when the referencing entity is next saved or the index is rebuilt with `drush scolta:build --force`, not before.
 
+#### Mapping fields for filtering and sorting
+
+Under **Filter field mappings**, enter one `entity_field_name|dimension_name` per line. For example, `field_colors|color` lets visitors filter an item tagged red and blue by either color. References use distinct, nonempty labels in field order. List fields use their stored keys. A single filter value stays scalar. **Sortable field mappings** use the first value, or the first label for references. After updating from a version that joined labels, run `drush scolta:build --force` and update saved filters and links to use an individual label.
+
 #### Indexing more than one entity type
 
 The index covers every node bundle by default. `scolta.settings: entity_types` is keyed by entity type ID and lists the bundles to index, an empty list meaning all of them. The build, the settings form's *Index now*, the rebuild queue worker and the auto-rebuild entity hooks all read it. Set it under **Entity types to index** in the *Content* section of the settings form, or with Drush:
