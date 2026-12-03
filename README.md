@@ -432,7 +432,7 @@ Text that a referenced entity contributes, such as a taxonomy term's name in a T
 
 #### Mapping fields for filtering and sorting
 
-Under **Filter field mappings**, enter one `entity_field_name|dimension_name` per line. For example, `field_colors|color` lets visitors filter an item tagged red and blue by either color. References use distinct, nonempty labels in field order. List fields use their stored keys. A single filter value stays scalar. **Sortable field mappings** use the first value, or the first label for references. After updating from a version that joined labels, run `drush scolta:build --force` and update saved filters and links to use an individual label.
+Under **Filter field mappings**, enter one `entity_field_name|dimension_name` per line. For example, `field_colors|color` lets visitors filter an item tagged red and blue by either color. References use distinct, nonempty labels in field order. List fields use their stored keys. A single filter value stays scalar. **Sortable field mappings** use the first value, or the first label for references.
 
 #### Indexing more than one entity type
 
