@@ -28,7 +28,7 @@ class FieldMappingsKernelTest extends KernelTestBase {
   protected static $modules = ['system', 'user', 'scolta', 'node', 'field', 'filter', 'text', 'options', 'taxonomy'];
 
   /**
-   * Tests reference labels and list keys in field delta order.
+   * Tests reference labels, list keys, and numeric values in field delta order.
    */
   public function testMappedValues(): void {
     $this->installEntitySchema('node');
@@ -43,22 +43,34 @@ class FieldMappingsKernelTest extends KernelTestBase {
     $blue = Term::create(['vid' => 'colors', 'name' => 'blue']);
     $blue->save();
 
-    foreach (['field_colors' => -1, 'field_primary' => 1, 'field_sizes' => -1] as $name => $cardinality) {
+    $referenceSettings = ['target_type' => 'taxonomy_term'];
+    $fields = [
+      'field_colors' => ['entity_reference', -1, $referenceSettings],
+      'field_primary' => ['entity_reference', 1, $referenceSettings],
+      'field_sizes' => ['list_string', -1, ['allowed_values' => ['small' => 'Small', 'large' => 'Large']]],
+      'field_counts' => ['integer', -1, []],
+      'field_prices' => ['decimal', -1, []],
+    ];
+    foreach ($fields as $name => [$type, $cardinality, $settings]) {
       $storage = FieldStorageConfig::create([
         'entity_type' => 'node',
         'field_name' => $name,
         'cardinality' => $cardinality,
-        'type' => $name === 'field_sizes' ? 'list_string' : 'entity_reference',
-        'settings' => $name === 'field_sizes'
-          ? ['allowed_values' => ['small' => 'Small', 'large' => 'Large']]
-          : ['target_type' => 'taxonomy_term'],
+        'type' => $type,
+        'settings' => $settings,
       ]);
       $storage->save();
       FieldConfig::create(['field_storage' => $storage, 'bundle' => 'article'])->save();
     }
 
     $this->config('scolta.settings')->set('field_mappings', [
-      'filters' => ['field_colors' => 'colors', 'field_sizes' => 'sizes', 'field_primary' => 'primary'],
+      'filters' => [
+        'field_colors' => 'colors',
+        'field_sizes' => 'sizes',
+        'field_primary' => 'primary',
+        'field_counts' => 'counts',
+        'field_prices' => 'prices',
+      ],
       'sortable' => ['field_primary' => 'primary', 'field_colors' => 'colors'],
     ])->save();
     $this->createNode([
@@ -68,12 +80,16 @@ class FieldMappingsKernelTest extends KernelTestBase {
       'field_colors' => [$red->id(), $blue->id(), $red->id()],
       'field_primary' => $blue->id(),
       'field_sizes' => ['large', 'small'],
+      'field_counts' => ['7', '0'],
+      'field_prices' => ['2.75', '1.50'],
     ]);
 
     $items = iterator_to_array($this->container->get('scolta.content_gatherer')->gather('node', '', 'Test site'), FALSE);
     $this->assertCount(1, $items);
     $this->assertSame(['red', 'blue'], $items[0]->filters['colors']);
     $this->assertSame(['large', 'small'], $items[0]->filters['sizes']);
+    $this->assertSame([7, 0], $items[0]->filters['counts']);
+    $this->assertSame([2.75, 1.5], $items[0]->filters['prices']);
     $this->assertSame('blue', $items[0]->filters['primary']);
     $this->assertSame('blue', $items[0]->sortable['primary']);
     $this->assertSame('red', $items[0]->sortable['colors']);

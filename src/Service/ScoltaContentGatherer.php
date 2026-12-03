@@ -1029,7 +1029,7 @@ class ScoltaContentGatherer {
   }
 
   /**
-   * Sorts by the first value in field delta order.
+   * Returns the first mapped value in field delta order for sorting.
    */
   private function resolveSortValue(FieldItemListInterface $fieldItemList): string|int|float|null {
     return $this->mappedFieldValues($fieldItemList)->current();
