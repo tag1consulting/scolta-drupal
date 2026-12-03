@@ -17,6 +17,7 @@ use Drupal\Core\Entity\Query\QueryInterface;
 use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\Core\Field\FieldItemListInterface;
 use Drupal\Core\Render\RendererInterface;
+use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Session\AccountSwitcherInterface;
 use Drupal\Core\Session\AnonymousUserSession;
 use Drupal\Core\Theme\ThemeInitializationInterface;
@@ -34,8 +35,23 @@ use Tag1\Scolta\Index\TimestampManifest;
  * The Drush build, the settings form's batch and the queue worker all
  * delegate to this class so the query logic lives in one place.
  *
- * A cached token reference is safe only after freshly rendering the public
- * translation and checking that its indexable text still has the same hash.
+ * Everything is gathered as the anonymous user: the ID queries are access
+ * checked, so a node whose grant rows deny anonymous never reaches a page,
+ * and every translation, field value and referenced label a loaded entity
+ * contributes is checked for anonymous view access.
+ *
+ * When a TimestampManifest is passed in, an entity the access checked ID
+ * query still returns whose changed timestamp matches its manifest entry is
+ * yielded as CachedContentReference objects without being loaded or
+ * rendered, so a warm build costs a few queries per ID page however large the
+ * corpus. Each manifest record carries the access fingerprint it was rendered
+ * under (accessFingerprint(): the anonymous role's permissions and the
+ * installed modules), and a record from any other fingerprint, or from a
+ * release that did not record one, is not reused, so a permission or module
+ * change re-renders every entity as --force would. An access change with no
+ * entity save, no grant row change and no permission or module change (an
+ * access hook's or field access's own logic, a referenced entity's access)
+ * reaches unchanged entities only on a --force build.
  *
  * @since 1.0.0-rc1
  * @stability experimental
@@ -65,6 +81,11 @@ class ScoltaContentGatherer {
    * this factor while the memory profile of a load is untouched.
    */
   private const ID_PAGE_SIZE = 200;
+
+  /**
+   * Whether reportAccessChange() has logged in this process.
+   */
+  private bool $accessChangeReported = FALSE;
 
   /**
    * Constructs a ScoltaContentGatherer.
@@ -189,10 +210,21 @@ class ScoltaContentGatherer {
    * is greater than the last ID seen. IDs are fetched ID_PAGE_SIZE at a time
    * because an entity query costs the same whether it returns one row or five
    * hundred, while entities are still loaded LOAD_BATCH_SIZE at a time because
-   * that is a memory bound. A manifest reference can reuse tokens after the
-   * newly rendered text matches the previous hash. Field values and metadata
-   * always come from the current translation. Release the process-local
-   * entity cache after each batch.
+   * that is a memory bound. When a TimestampManifest is provided and $force is
+   * false, an entity whose changed timestamp and access fingerprint match its
+   * manifest entry is yielded as CachedContentReference objects without being
+   * loaded; the ID query that returned it is access checked as anonymous, so
+   * an entity whose grant rows deny anonymous is never reused. Changed or new
+   * entities are loaded, rendered as anonymous and yielded as ContentItem
+   * objects, and the manifest records them with their hash and the access
+   * fingerprint.
+   *
+   * $force suppresses the skip, not the record: put() is also what marks an
+   * entity seen, and pruneAndSave() deletes whatever was not seen.
+   *
+   * After each batch that loaded an entity, the process-local entity memory
+   * cache and the access control handler's static cache are emptied so the
+   * heap stays bounded regardless of corpus size.
    *
    * Callers must NOT convert this generator to an array — that restores
    * the pre-0.3.2 eager-load behaviour. Pass the generator directly to
@@ -216,7 +248,9 @@ class ScoltaContentGatherer {
    *   boundary may have had only some of its translations committed; the
    *   caller drops the ones it already has.
    * @param \Tag1\Scolta\Index\TimestampManifest|null $manifest
-   *   Permits token reuse after rendering and verifying the current text.
+   *   When provided, unchanged entities rendered under the current access
+   *   fingerprint are yielded as CachedContentReference objects instead of
+   *   being loaded.
    * @param bool $force
    *   When true, load every entity rather than trusting any manifest entry.
    *   Affects only what is READ: the manifest is still written, so a forced
@@ -246,6 +280,7 @@ class ScoltaContentGatherer {
     // The resume boundary is inclusive, so it seeds the first query with `>=`
     // and every later one advances with `>` as usual.
     $resumeBoundary = $resumeFromId !== NULL && $resumeFromId !== '' ? $resumeFromId : NULL;
+    $fingerprint = $manifest !== NULL ? $this->accessFingerprint() : '';
 
     while (TRUE) {
       $idPage = $this->asAnonymous(function () use ($storage, $idKey, $lastId, $resumeBoundary, $entityType, $bundle): array {
@@ -274,13 +309,19 @@ class ScoltaContentGatherer {
       $lastId = end($idPage);
       reset($idPage);
 
-      // Read manifest timestamps once per ID page, including forced builds.
+      // One timestamp lookup per ID page rather than per load batch: a single
+      // direct SELECT over the data table answers the skip question for every
+      // row in the page. It runs under --force too, because these are the
+      // values written into the manifest and they have to come from the same
+      // source a later build compares against; buildContentItems() reads a
+      // translation's changed time instead, which differs on a multilingual
+      // entity and would never match again.
       $timestamps = $manifest !== NULL
         ? $this->getEntityTimestamps($entityType, array_values($idPage))
         : [];
 
       foreach (array_chunk($idPage, self::LOAD_BATCH_SIZE, TRUE) as $ids) {
-        foreach ($this->gatherBatch($entityType, $ids, $timestamps, $siteName, $manifest, $force) as $item) {
+        foreach ($this->gatherBatch($entityType, $ids, $timestamps, $siteName, $manifest, $force, $fingerprint) as $item) {
           yield $item;
         }
       }
@@ -288,7 +329,33 @@ class ScoltaContentGatherer {
   }
 
   /**
-   * Whether a manifest record still matches the entity's current timestamp.
+   * A fingerprint of the build wide inputs to anonymous access.
+   *
+   * The sorted permissions and admin flag of the anonymous role and the
+   * sorted list of installed modules: everything that can change what an
+   * anonymous visitor may view without saving an entity or touching a node
+   * grant row (an access module being enabled or uninstalled changes
+   * visibility with no save), cheap enough to read once per walk. Each
+   * manifest record carries the fingerprint it was rendered under, and a
+   * record from any other is not reused.
+   *
+   * @return string
+   *   An opaque hash.
+   *
+   * @since 2.0.0
+   * @stability experimental
+   */
+  public function accessFingerprint(): string {
+    $role = $this->entityTypeManager->getStorage('user_role')->load(AccountInterface::ANONYMOUS_ROLE);
+    $permissions = $role ? $role->getPermissions() : [];
+    sort($permissions);
+    $modules = array_keys($this->moduleHandler->getModuleList());
+    sort($modules);
+    return hash('xxh128', serialize([$role?->isAdmin(), $permissions, $modules]));
+  }
+
+  /**
+   * Whether a manifest record can stand in for loading the entity.
    *
    * @param array|null $entry
    *   The manifest record, or NULL when the entity is new to the manifest.
@@ -296,7 +363,10 @@ class ScoltaContentGatherer {
    *   The entity's current changed timestamp.
    */
   private function manifestEntryIsFresh(?array $entry, int $currentTs): bool {
-    if ($entry === NULL || $currentTs !== $entry['ts']) {
+    // An entity that produced no page is loaded again: it may be one whose
+    // pages access withheld last time, and with no record there is no
+    // fingerprint to tell whether access is still the same.
+    if ($entry === NULL || $currentTs !== $entry['ts'] || $entry['items'] === []) {
       return FALSE;
     }
 
@@ -312,6 +382,21 @@ class ScoltaContentGatherer {
       }
     }
 
+    return TRUE;
+  }
+
+  /**
+   * Whether every record of a manifest entry was rendered under $fingerprint.
+   *
+   * A record written before the fingerprint was recorded has none and never
+   * matches, so the first build after an upgrade re-renders every entity.
+   */
+  private function renderedUnder(array $entry, string $fingerprint): bool {
+    foreach ($entry['items'] as $itemData) {
+      if (($itemData['access'] ?? NULL) !== $fingerprint) {
+        return FALSE;
+      }
+    }
     return TRUE;
   }
 
@@ -349,7 +434,9 @@ class ScoltaContentGatherer {
    * @param string $siteName
    *   The site name used in the ContentItem metadata.
    * @param \Tag1\Scolta\Index\TimestampManifest|null $manifest
-   *   Permits token reuse after rendering and verifying the current text.
+   *   When provided, unchanged entities rendered under the current access
+   *   fingerprint are yielded as CachedContentReference objects instead of
+   *   being loaded, exactly as in gather().
    * @param bool $force
    *   When true, load every entity rather than trusting any manifest entry.
    *   Affects only what is READ: the manifest is still written, so a forced
@@ -364,11 +451,15 @@ class ScoltaContentGatherer {
    * @stability experimental
    */
   public function gatherByIds(string $entityType, array $ids, string $siteName, ?TimestampManifest $manifest = NULL, bool $force = FALSE): \Generator {
+    $fingerprint = $manifest !== NULL ? $this->accessFingerprint() : '';
     foreach (array_chunk($ids, self::ID_PAGE_SIZE) as $page) {
+      // The same access checked filter gather() applies through its ID query:
+      // only what is published, in a configured bundle and viewable by
+      // anonymous under its grant rows goes on.
       $allowed = array_intersect($page, $this->publishedIds($entityType, $page));
       $timestamps = $manifest !== NULL ? $this->getEntityTimestamps($entityType, $allowed) : [];
       foreach (array_chunk($allowed, self::LOAD_BATCH_SIZE) as $batch) {
-        foreach ($this->gatherBatch($entityType, $batch, $timestamps, $siteName, $manifest, $force) as $item) {
+        foreach ($this->gatherBatch($entityType, $batch, $timestamps, $siteName, $manifest, $force, $fingerprint) as $item) {
           yield $item;
         }
       }
@@ -376,59 +467,91 @@ class ScoltaContentGatherer {
   }
 
   /**
-   * Gather a bounded batch and reuse tokens only for verified content.
+   * Gather one load batch of IDs the access checked ID query returned.
+   *
+   * Entities with a fresh manifest record rendered under $fingerprint are
+   * yielded from it without loading; the rest are loaded, rendered as
+   * anonymous and recorded.
    */
-  private function gatherBatch(string $entityType, array $ids, array $timestamps, string $siteName, ?TimestampManifest $manifest, bool $force): \Generator {
-    if (!$ids) {
+  private function gatherBatch(string $entityType, array $ids, array $timestamps, string $siteName, ?TimestampManifest $manifest, bool $force, string $fingerprint): \Generator {
+    $toLoad = [];
+    foreach ($ids as $id) {
+      if ($manifest !== NULL && !$force) {
+        $key = self::entityKey($entityType, $id);
+        $entry = $manifest->get($key);
+        if ($this->manifestEntryIsFresh($entry, (int) ($timestamps[$id] ?? 0))) {
+          if ($this->renderedUnder($entry, $fingerprint)) {
+            foreach ($entry['items'] as $itemData) {
+              yield $this->cachedReference($key, $itemData);
+            }
+            continue;
+          }
+          $this->reportAccessChange();
+        }
+      }
+      $toLoad[] = $id;
+    }
+    if (!$toLoad) {
       return;
     }
-    $entities = $this->asAnonymous(fn() => $this->entityTypeManager->getStorage($entityType)->loadMultiple($ids));
+
+    $entities = $this->asAnonymous(fn() => $this->entityTypeManager->getStorage($entityType)->loadMultiple($toLoad));
     try {
-      foreach ($entities as $entity) {
+      // array_shift releases each entity from $entities before its items are
+      // yielded: the generator pauses at every yield, and would otherwise hold
+      // the whole batch in its frame.
+      while ($entities) {
+        $entity = array_shift($entities);
         if (!$entity instanceof FieldableEntityInterface) {
           continue;
         }
         $key = self::entityKey($entityType, $entity->id());
         $timestamp = (int) ($timestamps[$entity->id()] ?? 0);
         [$items, $timestamp] = $this->asAnonymous(fn() => $this->buildContentItems($entity, $siteName, $timestamp));
-        if ($manifest === NULL) {
-          foreach ($items as $item) {
-            yield $item;
-          }
-          continue;
-        }
-
-        $entry = $force ? NULL : $manifest->get($key);
-        $previous = $this->manifestEntryIsFresh($entry, $timestamp)
-          ? array_column($entry['items'], NULL, 'id')
-          : [];
+        unset($entity);
         $records = [];
         foreach ($items as $item) {
-          $record = [
-            'hash' => PhpIndexer::contentHash($item),
-            'id' => $item->id,
-            'url' => $item->url,
-            'date' => $item->date,
-            'siteName' => $item->siteName,
-            'language' => $item->language,
-            'filters' => $item->filters,
-            'sortable' => $item->sortable,
-            'metadata' => $item->metadata,
-          ];
-          $records[] = $record;
-          yield ($previous[$item->id]['hash'] ?? NULL) === $record['hash']
-            ? $this->cachedReference($key, $record)
-            : $item;
+          if ($manifest !== NULL) {
+            $records[] = [
+              'hash' => PhpIndexer::contentHash($item),
+              'id' => $item->id,
+              'url' => $item->url,
+              'date' => $item->date,
+              'siteName' => $item->siteName,
+              'language' => $item->language,
+              'filters' => $item->filters,
+              'sortable' => $item->sortable,
+              'metadata' => $item->metadata,
+              'access' => $fingerprint,
+            ];
+          }
+          yield $item;
         }
-        // For an unchanged record the token consumer marks it seen on a hit.
-        // Leave misses unseen so pruning can repair a lost token cache.
-        if ($entry === NULL || $entry['ts'] !== $timestamp || $entry['items'] !== $records) {
-          $manifest->put($key, $timestamp, $records);
-        }
+        // Recorded on every build, --force included, and recorded empty too:
+        // an empty record replaces one whose pages anonymous may no longer
+        // view, which a later plain build would otherwise reuse.
+        $manifest?->put($key, $timestamp, $records);
       }
     }
     finally {
+      // A hydrated node is 50 to 200 KB and the entity memory cache would
+      // otherwise hold the whole corpus by the end of a build; the access
+      // control handler keeps one result per translation checked. Both are
+      // process local. Nothing shared with web requests is invalidated: the
+      // storage's resetCache() would also purge the persistent cache.entity
+      // bin, and every page request would reload its entities.
       $this->entityMemoryCache->deleteAll();
+      $this->entityTypeManager->getAccessControlHandler($entityType)->resetCache();
+    }
+  }
+
+  /**
+   * Say once per process why unchanged entities are being rendered again.
+   */
+  private function reportAccessChange(): void {
+    if (!$this->accessChangeReported) {
+      $this->accessChangeReported = TRUE;
+      $this->logger->notice('Re-rendering indexed content as --force would: the anonymous role\'s permissions or the installed modules changed since it was indexed, or it was indexed before access was recorded.');
     }
   }
 

@@ -14,6 +14,8 @@ use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\Tests\node\Traits\ContentTypeCreationTrait;
 use Drupal\Tests\user\Traits\UserCreationTrait;
+use Psr\Log\AbstractLogger;
+use Tag1\Scolta\Export\ContentItem;
 use Tag1\Scolta\Index\CachedContentReference;
 use Tag1\Scolta\Index\TimestampManifest;
 use Tag1\Scolta\Storage\FilesystemDriver;
@@ -144,9 +146,9 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
     $node->save();
     $gatherer = $this->container->get('scolta.content_gatherer');
     $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-access-' . uniqid(), new FilesystemDriver());
-    $read = fn() => iterator_to_array($byIds
-      ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
-      : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+    $read = fn(bool $force = FALSE) => iterator_to_array($byIds
+      ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest, $force)
+      : $gatherer->gather('node', '', 'Test', NULL, $manifest, $force), FALSE);
     $before = $read();
     $this->assertEqualsCanonicalizing(['en', 'ca'], array_column($before, 'language'));
     $catalan = array_column($before, NULL, 'language')['ca'];
@@ -157,24 +159,94 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
     $this->assertSame('Internal note', $english->sortable['note']);
     $this->assertStringContainsString('Internal note', $english->bodyHtml);
 
-    // A mapped reference can change access without changing the body hash.
+    // Unchanged, the entity is served from the manifest without a load.
+    $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
+
+    // An access hook can hide a mapped reference with no save, no grant row
+    // and no permission or module change, which only a forced build sees.
     \Drupal::state()->set('scolta_access_test.hide_term', TRUE);
     $this->container->get('entity_type.manager')->getAccessControlHandler('taxonomy_term')->resetCache();
-    $byLanguage = array_column($read(), NULL, 'language');
+    $byLanguage = array_column($read(TRUE), NULL, 'language');
     $this->assertSame('Public term ca', $byLanguage['ca']->filters['topics']);
-    $warm = $byLanguage['en'];
-    $this->assertInstanceOf(CachedContentReference::class, $warm);
-    $this->assertSame('Public term', $warm->filters['topics']);
+    $this->assertSame('Public term', $byLanguage['en']->filters['topics']);
+    // The forced build rewrote the records the next plain one reuses.
+    $warm = array_column($read(), NULL, 'language');
+    $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $warm);
+    $this->assertSame('Public term ca', $warm['ca']->filters['topics']);
+    $this->assertSame('Public term', $warm['en']->filters['topics']);
 
     \Drupal::state()->set('node_access_test_secret_catalan', TRUE);
     \Drupal::state()->set('scolta_access_test.hide_note', TRUE);
     $this->container->get('entity_type.manager')->getAccessControlHandler('node')->resetCache();
-    $after = $read();
+    $after = $read(TRUE);
     $this->assertSame(['en'], array_column($after, 'language'));
     $this->assertSame('Public term', $after[0]->filters['topics']);
     $this->assertArrayNotHasKey('note', $after[0]->filters);
     $this->assertArrayNotHasKey('note', $after[0]->sortable);
     $this->assertStringNotContainsString('Internal note', $after[0]->bodyHtml);
+    $warm = $read();
+    $this->assertSame(['en'], array_column($warm, 'language'));
+    $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $warm);
+    $this->assertArrayNotHasKey('note', $warm[0]->filters);
+  }
+
+  /**
+   * An anonymous permission or module change makes a plain build re-render.
+   *
+   * Nothing is saved and no grant row changes, so only the access fingerprint
+   * the manifest records can tell the build its entries are stale.
+   *
+   * @dataProvider gatherPaths
+   */
+  public function testPermissionChangeForcesRebuild(bool $byIds): void {
+    $this->field('field_secret', 'string');
+    $this->container->get('entity_display.repository')->getViewDisplay('node', 'article')
+      ->setComponent('field_secret', ['type' => 'string'])->save();
+    $this->config('scolta.settings')->set('view_mode', 'default')->save();
+    $node = $this->node([
+      'field_secret' => 'Open sesame',
+      'body' => ['value' => 'Public body', 'format' => 'plain_text'],
+    ]);
+    $logged = [];
+    $this->container->get('logger.factory')->addLogger(new class($logged) extends AbstractLogger {
+
+      public function __construct(private array &$messages) {}
+
+      public function log($level, string|\Stringable $message, array $context = []): void {
+        $this->messages[] = (string) $message;
+      }
+
+    });
+    $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-fingerprint-' . uniqid(), new FilesystemDriver());
+    $read = function () use ($byIds, $node, $manifest): array {
+      $gatherer = $this->container->get('scolta.content_gatherer');
+      return iterator_to_array($byIds
+        ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
+        : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+    };
+    $rendered = function (array $items): string {
+      $this->assertCount(1, $items);
+      $this->assertInstanceOf(ContentItem::class, $items[0], 'The entity is rendered again, not served from the manifest.');
+      return $items[0]->bodyHtml;
+    };
+
+    $this->assertStringNotContainsString('Open sesame', $rendered($read()));
+    $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
+    $this->assertSame([], $logged);
+
+    user_role_grant_permissions('anonymous', ['view scolta access test secret']);
+    $this->assertStringContainsString('Open sesame', $rendered($read()));
+    $this->assertCount(1, preg_grep('/anonymous role.s permissions or the installed modules changed/', $logged));
+    $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
+
+    user_role_revoke_permissions('anonymous', ['view scolta access test secret']);
+    $this->assertStringNotContainsString('Open sesame', $rendered($read()));
+    $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
+
+    // An installed or uninstalled module can bring or drop access rules.
+    $this->enableModules(['help']);
+    $this->assertStringNotContainsString('Open sesame', $rendered($read()));
+    $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
   }
 
   /**
