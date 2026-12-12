@@ -180,7 +180,7 @@ class MultiEntityTypeBuildKernelTest extends KernelTestBase {
    * Runs scolta:build with its default options.
    */
   protected function runBuild(): void {
-    new CommandTester($this->container->get(BuildCommand::class))->execute([]);
+    (new CommandTester($this->container->get(BuildCommand::class)))->execute([]);
   }
 
   /**

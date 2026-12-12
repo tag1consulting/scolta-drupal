@@ -159,7 +159,7 @@ class ResumeChainKernelTest extends KernelTestBase {
       if ($resume) {
         $input['--resume'] = TRUE;
       }
-      new CommandTester($command)->execute($input);
+      (new CommandTester($command))->execute($input);
     }
     catch (\RuntimeException $e) {
       return $e->getMessage();

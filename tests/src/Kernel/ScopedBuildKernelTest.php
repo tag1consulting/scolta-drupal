@@ -119,7 +119,7 @@ class ScopedBuildKernelTest extends KernelTestBase {
         $input['--' . $name] = $value;
       }
     }
-    new CommandTester($this->container->get(BuildCommand::class))->execute($input);
+    (new CommandTester($this->container->get(BuildCommand::class)))->execute($input);
   }
 
   /**
