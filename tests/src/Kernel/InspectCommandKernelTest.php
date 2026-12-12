@@ -6,10 +6,9 @@ namespace Drupal\Tests\scolta\Kernel;
 
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
-use Drupal\scolta\Commands\ScoltaCommands;
+use Drupal\scolta\Command\InspectCommand;
 use Drupal\Tests\node\Traits\ContentTypeCreationTrait;
-use Drush\Log\DrushLoggerManager;
-use Symfony\Component\Console\Output\NullOutput;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * `scolta:inspect` reads back the fragment the index holds for an entity.
@@ -98,27 +97,26 @@ class InspectCommandKernelTest extends KernelTestBase {
   }
 
   /**
-   * The command object, wired the way drush.services.yml wires it.
+   * Runs the command with the given input and decodes its JSON output.
    */
-  private function commands(): ScoltaCommands {
-    $commands = new ScoltaCommands(
+  private function inspect(array $input): array {
+    $tester = $this->tester();
+    $tester->execute($input + ['--format' => 'json'], ['capture_stderr_separately' => TRUE]);
+    $tester->assertCommandIsSuccessful();
+    return json_decode($tester->getDisplay(), TRUE, flags: JSON_THROW_ON_ERROR);
+  }
+
+  /**
+   * A tester for the command, wired from the container.
+   */
+  private function tester(): CommandTester {
+    return new CommandTester(new InspectCommand(
       $this->container->get('config.factory'),
-      $this->container->get('cache.scolta'),
-      $this->container->get('scolta.ai_service'),
-      $this->container->get('stream_wrapper_manager'),
-      $this->container->get('scolta.content_gatherer'),
-      $this->container->get('file_system'),
-      $this->container->get('cache_tags.invalidator'),
-      $this->container->get('scolta.index_locator'),
       $this->container->get('scolta.index_build_runner'),
-      $this->container->get('queue'),
+      $this->container->get('scolta.index_locator'),
       $this->container->get('entity_type.manager'),
-      $this->container->get('scolta.reindexer'),
       $this->container->get('router.no_access_checks'),
-    );
-    $commands->setLogger(new DrushLoggerManager());
-    $commands->setOutput(new NullOutput());
-    return $commands;
+    ));
   }
 
   /**
@@ -126,7 +124,7 @@ class InspectCommandKernelTest extends KernelTestBase {
    */
   public function testByUrl(): void {
     $node = $this->nodes[1];
-    $result = $this->commands()->inspect('/node/' . $node->id())->getArrayCopy();
+    $result = $this->inspect(['url' => '/node/' . $node->id()]);
 
     $this->assertSame(['node:' . $node->id()], array_keys($result));
     $fragment = $result['node:' . $node->id()];
@@ -140,9 +138,7 @@ class InspectCommandKernelTest extends KernelTestBase {
    */
   public function testByTypeAndId(): void {
     $node = $this->nodes[0];
-    $result = $this->commands()
-      ->inspect('', ['entity-type' => 'node', 'entity-id' => (string) $node->id(), 'format' => 'yaml'])
-      ->getArrayCopy();
+    $result = $this->inspect(['--entity-type' => 'node', '--entity-id' => (string) $node->id()]);
 
     $this->assertSame(['node:' . $node->id()], array_keys($result));
     $this->assertStringContainsString('zebras', $result['node:' . $node->id()]['content']);
@@ -152,14 +148,14 @@ class InspectCommandKernelTest extends KernelTestBase {
    * An unknown type, a missing ID, a non-entity path, and no selector are errors.
    */
   public function testBadSelectorsAreErrors(): void {
-    $commands = $this->commands();
+    $tester = $this->tester();
     foreach ([
-      [['entity-type' => 'recipe', 'entity-id' => '1'], 'No such entity type: recipe'],
-      [['entity-type' => 'node', 'entity-id' => ''], 'Pass a URL, or both'],
-      [['entity-type' => 'node', 'entity-id' => '999'], 'No node with ID 999'],
+      [['--entity-type' => 'recipe', '--entity-id' => '1'], 'No such entity type: recipe'],
+      [['--entity-type' => 'node', '--entity-id' => ''], 'Pass a URL, or both'],
+      [['--entity-type' => 'node', '--entity-id' => '999'], 'No node with ID 999'],
     ] as [$options, $message]) {
       try {
-        $commands->inspect('', $options + ['format' => 'yaml']);
+        $tester->execute($options);
         $this->fail('Expected an exception: ' . $message);
       }
       catch (\RuntimeException $e) {
@@ -168,7 +164,7 @@ class InspectCommandKernelTest extends KernelTestBase {
     }
     $this->expectException(\RuntimeException::class);
     $this->expectExceptionMessage('does not route to an entity');
-    $commands->inspect('/admin/content');
+    $tester->execute(['url' => '/admin/content']);
   }
 
 }

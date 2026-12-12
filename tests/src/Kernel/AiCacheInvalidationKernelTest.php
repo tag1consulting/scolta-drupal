@@ -7,13 +7,12 @@ namespace Drupal\Tests\scolta\Kernel;
 use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\scolta\Cache\DrupalCacheDriver;
-use Drupal\scolta\Commands\ScoltaCommands;
+use Drupal\scolta\Command\ClearCacheCommand;
 use Drupal\scolta\Controller\AiApiControllerBase;
 use Drupal\scolta\Event\PromptEnrichEvent;
 use Drupal\scolta\Prompt\EventDrivenEnricher;
-use Drush\Log\DrushLoggerManager;
-use Symfony\Component\Console\Output\NullOutput;
 use Tag1\Scolta\AiProvider\Amazee\KeyExpiryRecovery;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * What retires a cached AI response, and what leaves it alone.
@@ -150,7 +149,7 @@ class AiCacheInvalidationKernelTest extends KernelTestBase {
   }
 
   /**
-   * `drush scolta:clear-cache` empties Scolta's bin and nothing else.
+   * `scolta:clear-cache` empties Scolta's bin and nothing else.
    *
    * In particular not the Amazee auth-failure marker in cache.default:
    * clearing caches must not make a rejected key look healthy.
@@ -161,24 +160,7 @@ class AiCacheInvalidationKernelTest extends KernelTestBase {
     $this->container->get('scolta.amazee_cache_driver')->set(KeyExpiryRecovery::CACHE_KEY_AUTH_FAILURE, time(), 3600);
 
     $c = $this->container;
-    $commands = new ScoltaCommands(
-      $c->get('config.factory'),
-      $c->get('cache.scolta'),
-      $c->get('scolta.ai_service'),
-      $c->get('stream_wrapper_manager'),
-      $c->get('scolta.content_gatherer'),
-      $c->get('file_system'),
-      $c->get('cache_tags.invalidator'),
-      $c->get('scolta.index_locator'),
-      $c->get('scolta.index_build_runner'),
-      $c->get('queue'),
-      $c->get('entity_type.manager'),
-      $c->get('scolta.reindexer'),
-      $c->get('router.no_access_checks'),
-    );
-    $commands->setLogger(new DrushLoggerManager());
-    $commands->setOutput(new NullOutput());
-    $commands->clearCache();
+    new CommandTester(new ClearCacheCommand($c->get('cache.scolta')))->execute([]);
 
     $this->assertFalse($c->get('cache.scolta')->get('scolta_expand_0_abc'), 'clear-cache must empty the cache.scolta bin');
     $this->assertNotFalse($c->get('cache.default')->get('other_module_entry'), 'clear-cache must leave other modules\' entries alone');

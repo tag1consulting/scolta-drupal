@@ -9,13 +9,13 @@ use Drush\TestTraits\DrushTestTrait;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * Proves the Scolta drush command surface is registered and wired.
+ * Proves the Scolta commands are registered and wired under Drush 13.
  *
- * Runs real drush invocations against an installed site, replacing the
- * retired source-grep tests that asserted command names and aliases as
- * strings in ScoltaCommands.php. Commands that need real fixtures (a built
- * index, an AI key) get a presence check via `drush list`
- * or a smoke invocation only.
+ * Runs real drush invocations against an installed site, so it covers the
+ * Drupal\scolta\Drush\Commands wrappers and DrushCommandTrait as well as
+ * the commands. Commands that need real fixtures (a built index, an AI key)
+ * get a smoke invocation only. The same commands under Drupal's `dr` are
+ * covered by \Drupal\Tests\scolta\Kernel\DrApplicationKernelTest.
  *
  * @group scolta
  */
@@ -100,7 +100,7 @@ class ScoltaDrushCommandsTest extends BrowserTestBase {
     $this->assertSame('memory_abort', $status['build']['last_segment']['error']);
     $this->assertFalse($status['build']['last_segment']['success']);
 
-    // The same report through Drush's formatters, for machine consumption.
+    // The same report as JSON, for machine consumption.
     $this->drush('scolta:status', [], ['format' => 'json']);
     $json = json_decode($this->getOutput(), TRUE);
     $this->assertSame(2, $json['build']['segment']);
@@ -128,22 +128,22 @@ class ScoltaDrushCommandsTest extends BrowserTestBase {
   /**
    * The scolta:check-setup command reports its verdict on a fresh site.
    *
-   * checkSetup() logs each check and a summary line but never throws, so
-   * drush exits 0 even when a critical check fails on a fresh site; the
-   * assertion is on the summary wording, which appears on both outcomes.
+   * The command prints each check and a summary line and exits 0 even when a
+   * critical check fails on a fresh site; the assertion is on the summary
+   * wording, which appears on both outcomes.
    */
   public function testCheckSetupRunsAndReports(): void {
     $this->drush('scolta:check-setup');
-    $this->assertStringContainsString('critical checks', $this->getErrorOutput(),
+    $this->assertStringContainsString('critical checks', $this->getOutput(),
       'scolta:check-setup must report a pass/fail summary');
   }
 
   /**
-   * The scolta:clear-cache command runs the full wiring: state, cache, logger.
+   * The scolta:clear-cache command runs the full wiring.
    */
   public function testClearCacheSucceeds(): void {
     $this->drush('scolta:clear-cache');
-    $this->assertStringContainsString('Scolta caches cleared', $this->getErrorOutput());
+    $this->assertStringContainsString('Scolta caches cleared', $this->getOutput());
   }
 
   /**

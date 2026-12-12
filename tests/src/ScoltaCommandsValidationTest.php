@@ -11,11 +11,9 @@ use Symfony\Component\Yaml\Yaml;
  * The install-time Pagefind directory defaults use Drupal stream wrappers.
  *
  * Runs without a Drupal bootstrap, so this is parsed YAML, not raw source
- * text. ScoltaCommands itself cannot even be reflected in this environment
- * (its parent Drush\Commands\DrushCommands is a require-dev dependency
- * absent from the local vendor), so command registration, names, and
- * aliases are proven behaviorally by
- * \Drupal\Tests\scolta\Functional\ScoltaDrushCommandsTest.
+ * text. Command registration, names, and aliases are proven behaviorally by
+ * \Drupal\Tests\scolta\Functional\ScoltaDrushCommandsTest and
+ * \Drupal\Tests\scolta\Kernel\DrApplicationKernelTest.
  */
 class ScoltaCommandsValidationTest extends TestCase {
 

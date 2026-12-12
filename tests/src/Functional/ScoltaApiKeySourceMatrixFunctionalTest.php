@@ -20,7 +20,7 @@ use Tag1\Scolta\SetupCheck;
  *
  * Each cell asserts the three reporting surfaces against the same resolution:
  * the settings form, the /health payload, and the CLI check-setup row. The
- * CLI row is composed here exactly as ScoltaCommands::checkSetup() composes it
+ * CLI row is composed here exactly as CheckSetupCommand composes it
  * — that the command takes its input from resolveApiKey() rather than deriving
  * a source of its own is pinned structurally in
  * \Drupal\scolta\Tests\ApiKeySourceSingleDerivationTest.
@@ -194,7 +194,7 @@ class ScoltaApiKeySourceMatrixFunctionalTest extends BrowserTestBase {
         sprintf('%s: /health must agree with the resolution about configuration', $label)
       );
 
-      // 4. The CLI check-setup row, composed as ScoltaCommands does.
+      // 4. The CLI check-setup row, composed as CheckSetupCommand does.
       $rows = SetupCheck::run(
         aiApiKey: $service->getApiKey(),
         browserWasmDir: NULL,

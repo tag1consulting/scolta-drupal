@@ -10,6 +10,7 @@ use Consolidation\SiteProcess\ProcessBase;
 use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
 use Drush\Drush;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Console\Input\ArgvInput;
 use Symfony\Component\Process\Process;
 use Tag1\Scolta\Config\MemoryBudgetConfig;
 use Tag1\Scolta\Export\ContentExporter;
@@ -23,14 +24,14 @@ use Tag1\Scolta\Index\ResumeChainRunner;
 use Tag1\Scolta\Index\StatusReport;
 
 /**
- * The build path `drush scolta:build` and the rebuild queue worker share.
+ * The build path the scolta:build command and the rebuild queue worker share.
  *
  * Both drivers resolve the same config into the same directories and memory
  * budget, stream the same gatherer through the same orchestrator, and carry a
- * memory-yielded build to its end by running `drush scolta:build --resume`
- * child processes through Drush's own process manager. Each used to hold its
- * own copy of all of that, so a fix to one lagged in the other. What stays
- * with the driver is what differs: the queue worker's lock, debounce and
+ * memory-yielded build to its end by running `scolta:build --resume` child
+ * processes under the same command-line tool, Drush or `dr`. Each used to
+ * hold its own copy of all of that, so a fix to one lagged in the other. What
+ * stays with the driver is what differs: the queue worker's lock, debounce and
  * marker bookkeeping, and the command's scoping options and operator-facing
  * messages.
  *
@@ -103,16 +104,31 @@ class IndexBuildRunner {
   /**
    * The resolved build state directory, created and format-marked.
    *
+   * @throws \RuntimeException
+   *   When the directory cannot be created.
+   *
+   * @see self::buildDir()
+   */
+  public function stateDir(?LoggerInterface $logger = NULL): string {
+    $dir = $this->buildDir($logger);
+    $this->ensureDir($dir, 'state');
+    scolta_mark_state_format($dir);
+    return $dir;
+  }
+
+  /**
+   * The resolved build state directory, without creating it.
+   *
    * Falls back to public://scolta-build when the configured directory uses
    * private:// and no private file system is configured. The default matches
    * config/install/scolta.settings.yml; the command and the worker once
    * defaulted differently and rebuilt from scratch in turn, each blind to the
    * other's manifest.
    *
-   * @throws \RuntimeException
-   *   When the directory cannot be created.
+   * @since 2.0.0
+   * @stability experimental
    */
-  public function stateDir(?LoggerInterface $logger = NULL): string {
+  public function buildDir(?LoggerInterface $logger = NULL): string {
     $uri = $this->configFactory->get('scolta.settings')->get('pagefind.build_dir') ?? 'public://scolta-build';
     $dir = $this->resolvePath($uri);
     if ($dir === $uri && str_starts_with($uri, 'private://')) {
@@ -122,8 +138,6 @@ class IndexBuildRunner {
         $dir = $publicBase . '/scolta-build';
       }
     }
-    $this->ensureDir($dir, 'state');
-    scolta_mark_state_format($dir);
     return $dir;
   }
 
@@ -225,7 +239,7 @@ class IndexBuildRunner {
    * Carry a memory-yielded build to its end, one fresh process per segment.
    *
    * A second segment in the heap the first one fragmented is judged a stall,
-   * so each segment is a child `drush scolta:build --resume`.
+   * so each segment is a child `scolta:build --resume`.
    * The loop itself is scolta-php's ResumeChainRunner; this supplies the
    * options and hands each segment to the runner the caller passes in.
    *
@@ -239,7 +253,7 @@ class IndexBuildRunner {
    *   Receives the chain's notices.
    * @param callable(array<string, mixed>, array<string, string>): int $runChild
    *   Runs one `scolta:build` child with the given options and environment
-   *   variables and returns its exit code; see runDrush(). A seam for tests.
+   *   variables and returns its exit code; see runCommand(). A seam for tests.
    * @param array<string, mixed> $extraOptions
    *   Options every segment must repeat (scope, --force …).
    *
@@ -256,39 +270,78 @@ class IndexBuildRunner {
   }
 
   /**
-   * Run a drush command against this site in the foreground; return its code.
+   * Run a Scolta command against this site in the foreground; return its code.
    *
-   * Drush::drush() knows how to launch another command — the same binary,
-   * root and URI as the running one — so nothing here guesses at a path.
+   * The child runs under the same command-line tool as this process: Drush
+   * when Drush is running, otherwise the script this process was started as
+   * (Drupal's `dr`), with the same --url.
    *
    * @param string $command
-   *   The drush command name.
+   *   The command name, e.g. scolta:build.
    * @param array<string, mixed> $options
-   *   Its options; TRUE renders as a bare flag.
+   *   Its options; TRUE renders as a bare flag, FALSE and NULL are omitted.
    * @param array<string, string> $env
    *   Environment variables to set for the child.
    * @param callable|null $keepAlive
    *   Called about every 30 seconds while the child runs, whether or not it
    *   printed anything; the queue worker renews its lock here.
+   *
+   * @throws \RuntimeException
+   *   When this process has no command line to launch a child from, as in a
+   *   web request.
+   *
+   * @since 2.0.0
+   * @stability experimental
    */
-  public function runDrush(string $command, array $options, array $env, ?callable $keepAlive = NULL): int {
+  public function runCommand(string $command, array $options, array $env, ?callable $keepAlive = NULL): int {
     $process = $this->process($command, $options);
     $process->setTimeout(NULL);
     $process->setEnv($env);
     // The child's output reaches this process's output as it is produced —
     // an operator's terminal, or the cron mail of a `queue:run` tick.
-    $process->start($process->showRealtime());
+    $process->start($process instanceof ProcessBase ? $process->showRealtime() : static function (string $type, string $buffer): void {
+      fwrite($type === Process::ERR ? \STDERR : \STDOUT, $buffer);
+    });
     return $this->wait($process, $keepAlive);
   }
 
   /**
-   * The child process for a drush command against this site, not yet started.
+   * The child process for a command against this site, not yet started.
    *
    * A seam: a kernel test substitutes a shell command, since a real child
-   * drush would run against the wrong database.
+   * would run against the wrong database.
+   *
+   * @throws \RuntimeException
+   *   When there is no command line to launch the child from.
    */
-  protected function process(string $command, array $options): ProcessBase {
-    return Drush::drush(Drush::aliasManager()->getSelf(), $command, [], $options);
+  protected function process(string $command, array $options): Process {
+    // Drush::drush() knows how to launch another Drush command — the same
+    // binary, root, URI and site alias as the running one.
+    if (class_exists(Drush::class) && Drush::hasContainer()) {
+      return Drush::drush(Drush::aliasManager()->getSelf(), $command, [], $options);
+    }
+
+    if (\PHP_SAPI !== 'cli') {
+      throw new \RuntimeException(sprintf('%s needs a command-line process to run in, and this is not one.', $command));
+    }
+    // The entry script, by absolute path: `dr` changes directory to the
+    // Drupal root before running a command, so a relative argv[0] no longer
+    // resolves.
+    $script = get_included_files()[0];
+    $arguments = [\PHP_BINARY, $script, $command];
+    $url = (new ArgvInput())->getParameterOption('--url', NULL);
+    if (is_string($url) && $url !== '') {
+      $arguments[] = '--url=' . $url;
+    }
+    foreach ($options as $name => $value) {
+      if ($value === TRUE) {
+        $arguments[] = '--' . $name;
+      }
+      elseif ($value !== FALSE && $value !== NULL) {
+        $arguments[] = '--' . $name . '=' . $value;
+      }
+    }
+    return new Process($arguments);
   }
 
   /**

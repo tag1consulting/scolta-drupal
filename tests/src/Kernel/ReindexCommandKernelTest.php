@@ -6,13 +6,12 @@ namespace Drupal\Tests\scolta\Kernel;
 
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
-use Drupal\scolta\Commands\ScoltaCommands;
+use Drupal\scolta\Command\ReindexCommand;
 use Drupal\Tests\node\Traits\ContentTypeCreationTrait;
-use Drush\Log\DrushLoggerManager;
-use Symfony\Component\Console\Output\NullOutput;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /**
- * The CLI half of `drush scolta:reindex`.
+ * The CLI half of `scolta:reindex`.
  *
  * The queueing itself is ScoltaReindexer's, covered by
  * ScoltaReindexerKernelTest. What is left here is what only the command does:
@@ -58,7 +57,7 @@ class ReindexCommandKernelTest extends KernelTestBase {
     // command queues is under test here.
     \Drupal::queue('scolta_rebuild')->deleteQueue();
 
-    $this->commands()->reindex('node', 'article');
+    $this->tester()->execute(['entity-type' => 'node', 'bundle' => 'article']);
 
     $this->assertSame(3, \Drupal::queue('scolta_rebuild')->numberOfItems(),
       'Only the published articles are queued');
@@ -70,32 +69,17 @@ class ReindexCommandKernelTest extends KernelTestBase {
   public function testUnknownEntityTypeAndBundleAreRefused(): void {
     $this->expectException(\RuntimeException::class);
     $this->expectExceptionMessage('is not indexed by Scolta');
-    $this->commands()->reindex('taxonomy_term');
+    $this->tester()->execute(['entity-type' => 'taxonomy_term']);
   }
 
   /**
-   * The Drush command object, wired from the container.
+   * A tester for the command, wired from the container.
    */
-  protected function commands(): ScoltaCommands {
-    $commands = new ScoltaCommands(
-      $this->container->get('config.factory'),
-      $this->container->get('cache.scolta'),
-      $this->container->get('scolta.ai_service'),
-      $this->container->get('stream_wrapper_manager'),
+  protected function tester(): CommandTester {
+    return new CommandTester(new ReindexCommand(
       $this->container->get('scolta.content_gatherer'),
-      $this->container->get('file_system'),
-      $this->container->get('cache_tags.invalidator'),
-      $this->container->get('scolta.index_locator'),
-      $this->container->get('scolta.index_build_runner'),
-      $this->container->get('queue'),
-      $this->container->get('entity_type.manager'),
       $this->container->get('scolta.reindexer'),
-      $this->container->get('router.no_access_checks'),
-    );
-    $commands->setLogger(new DrushLoggerManager());
-    $commands->setOutput(new NullOutput());
-
-    return $commands;
+    ));
   }
 
 }

@@ -6,12 +6,11 @@ namespace Drupal\Tests\scolta\Kernel;
 
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
-use Drupal\scolta\Commands\ScoltaCommands;
+use Drupal\scolta\Command\BuildCommand;
 use Drupal\Tests\node\Traits\ContentTypeCreationTrait;
-use Drush\Log\DrushLoggerManager;
-use Symfony\Component\Console\Output\NullOutput;
 use Tag1\Scolta\Index\PageTableLedger;
 use Tag1\Scolta\Storage\FilesystemDriver;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * A scoped build must not delete the pages it was never asked to look at.
@@ -34,6 +33,7 @@ use Tag1\Scolta\Storage\FilesystemDriver;
  */
 class ScopedBuildKernelTest extends KernelTestBase {
 
+  use BuildCommandTrait;
   use ContentTypeCreationTrait;
 
   /**
@@ -108,52 +108,19 @@ class ScopedBuildKernelTest extends KernelTestBase {
   }
 
   /**
-   * The real command, wired for a process that has no Drush runtime.
-   */
-  protected function commands(): ScoltaCommands {
-    // Constructed from the arguments drush.services.yml lists, because Drush's
-    // service provider does not run in a kernel test and the tagged service is
-    // therefore not in the container. A drift between the two is caught by
-    // StructuralIntegrityTest's service-argument check, not here.
-    $commands = new ScoltaCommands(
-      $this->container->get('config.factory'),
-      $this->container->get('cache.scolta'),
-      $this->container->get('scolta.ai_service'),
-      $this->container->get('stream_wrapper_manager'),
-      $this->container->get('scolta.content_gatherer'),
-      $this->container->get('file_system'),
-      $this->container->get('cache_tags.invalidator'),
-      $this->container->get('scolta.index_locator'),
-      $this->container->get('scolta.index_build_runner'),
-      $this->container->get('queue'),
-      $this->container->get('entity_type.manager'),
-      $this->container->get('scolta.reindexer'),
-      $this->container->get('router.no_access_checks'),
-    );
-    $commands->setLogger(new DrushLoggerManager());
-    $commands->setOutput(new NullOutput());
-
-    return $commands;
-  }
-
-  /**
    * Run scolta:build against the test's index directory.
    *
    * @param array<string, mixed> $overrides
-   *   Option values to override on top of the command's own defaults.
+   *   Option values, keyed by option name without the leading dashes.
    */
   protected function runBuild(array $overrides = []): void {
-    $this->commands()->build($overrides + [
-      'entity-type' => 'node',
-      'bundle' => '',
-      'entity-ids' => '',
-      'force' => FALSE,
-      'memory-budget' => NULL,
-      'chunk-size' => NULL,
-      'resume' => FALSE,
-      'restart' => FALSE,
-      'reset-ledger' => FALSE,
-    ]);
+    $input = [];
+    foreach ($overrides + ['entity-type' => 'node'] as $name => $value) {
+      if ($value !== FALSE) {
+        $input['--' . $name] = $value;
+      }
+    }
+    new CommandTester(new BuildCommand(...$this->buildCommandArguments()))->execute($input);
   }
 
   /**

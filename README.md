@@ -20,7 +20,7 @@ The LLM tier — query expansion, result summarization, follow-up questions — 
 
 ## Requirements
 
-- Drupal 10.5+ or Drupal 11
+- Drupal 11.3+
 - PHP 8.3+
 
 ## Installation
@@ -62,7 +62,9 @@ Content saves, updates and deletes keep the index current through the
 and **Auto-rebuild debounce** below), and the settings form's **Index now**
 button rebuilds it from the browser.
 
-## Drush Commands
+## Commands
+
+Run each command with Drupal's `dr` (Drupal 11.4+), as `vendor/bin/dr scolta:build`, or with Drush 13, as below.
 
 | Command | Description |
 |---|---|

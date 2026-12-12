@@ -11,9 +11,9 @@ use Symfony\Component\Console\Output\BufferedOutput;
 use Tag1\Scolta\Index\ResumeChainRunner;
 
 /**
- * IndexBuildRunner::runDrush() around a child that is not drush.
+ * IndexBuildRunner::runCommand() around a child that is not drush.
  *
- * Everything but the one line that asks Drush for the process: the
+ * Everything but the line that builds the process: the
  * environment reaches the child, its output is relayed as it runs, its exit
  * code comes back, and the keep-alive callback fires while it runs.
  *
@@ -34,7 +34,7 @@ class IndexBuildRunnerChildProcessKernelTest extends KernelTestBase {
     $runner = $this->runner('echo "segment=$SCOLTA_RESUME_SEGMENT"; exit 3', $output);
 
     $ticks = 0;
-    $code = $runner->runDrush('scolta:build', ['resume' => TRUE], [ResumeChainRunner::SEGMENT_ENV => '1'], function () use (&$ticks): void {
+    $code = $runner->runCommand('scolta:build', ['resume' => TRUE], [ResumeChainRunner::SEGMENT_ENV => '1'], function () use (&$ticks): void {
       $ticks++;
     });
 
@@ -48,7 +48,52 @@ class IndexBuildRunnerChildProcessKernelTest extends KernelTestBase {
    */
   public function testAKilledChildIsAFailure(): void {
     $runner = $this->runner('kill -9 $$', new BufferedOutput());
-    $this->assertNotSame(0, $runner->runDrush('scolta:build', [], []));
+    $this->assertNotSame(0, $runner->runCommand('scolta:build', [], []));
+  }
+
+  /**
+   * Outside Drush, the child is this process's own entry script, re-run.
+   *
+   * Under `dr` that is the dr script. Here it is PHPUnit, which is enough to
+   * see the command line take the command, the URL and the options.
+   */
+  public function testOutsideDrushTheChildRerunsTheEntryScript(): void {
+    $c = $this->container;
+    $runner = new class(
+      $c->get('config.factory'),
+      $c->get('file_system'),
+      $c->get('stream_wrapper_manager'),
+      $c->get('scolta.content_gatherer'),
+    ) extends IndexBuildRunner {
+
+      /**
+       * The command line process() would run.
+       */
+      public function commandLine(string $command, array $options): string {
+        return $this->process($command, $options)->getCommandLine();
+      }
+
+    };
+
+    $argv = $_SERVER['argv'];
+    $_SERVER['argv'][] = '--url=https://example.com/sub';
+    try {
+      $line = $runner->commandLine('scolta:build', [
+        'resume' => TRUE,
+        'force' => FALSE,
+        'chunk-size' => '2',
+        'bundle' => NULL,
+      ]);
+    }
+    finally {
+      $_SERVER['argv'] = $argv;
+    }
+
+    $this->assertStringStartsWith(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(get_included_files()[0]) . " 'scolta:build'", $line);
+    $this->assertStringContainsString("'--url=https://example.com/sub'", $line);
+    $this->assertStringContainsString("'--resume' '--chunk-size=2'", $line);
+    $this->assertStringNotContainsString('--force', $line, 'FALSE omits the option');
+    $this->assertStringNotContainsString('--bundle', $line, 'NULL omits the option');
   }
 
   /**
