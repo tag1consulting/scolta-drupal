@@ -20,7 +20,7 @@ The LLM tier — query expansion, result summarization, follow-up questions — 
 
 ## Requirements
 
-- Drupal 11.3+
+- Drupal 11.4+
 - PHP 8.3+
 
 ## Installation
@@ -84,7 +84,7 @@ Run each command with Drupal's `dr` (Drupal 11.4+), as `vendor/bin/dr scolta:bui
 | `drush scolta:check-setup` (`scs`) | Verify dependencies and configuration |
 | `drush scolta:status` (`sst`) | Show current index, in-progress build, indexer, and AI provider status; YAML by default, `--format=json` for machines |
 | `drush scolta:reindex <entity-type> [<bundle>]` (`sri`) | Queue entities for reindexing without re-saving them, for when an alter hook or field mapping changed but the content did not. `--ids=12,34` for specific entities. Refused above `incremental.max_changed_items`; use `drush scolta:build --force` for a whole corpus, or `scolta_queue_full_rebuild(__FUNCTION__, TRUE)` from an update hook |
-| `drush scolta:inspect /node/123` (`sin`) | Show what the index holds for an entity: the URL, indexed text, filters and metadata of its fragment, and of its translations. Takes a path or alias, or `--entity-type=node --entity-id=123` |
+| `drush scolta:inspect /node/123` | Show what the index holds for an entity: the URL, indexed text, filters and metadata of its fragment, and of its translations. Takes a path or alias, or `--entity-type=node --entity-id=123` |
 
 Reindexing is also available to code: `\Drupal::service('scolta.reindexer')->queue('node', $nids)`
 queues the same forced incremental requests `scolta:reindex` does, and returns

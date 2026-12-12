@@ -25,7 +25,7 @@ class RequestBuildCommandKernelTest extends KernelTestBase {
    */
   public function testOneWaitingRequestIsEnough(): void {
     $queue = \Drupal::queue('scolta_rebuild');
-    $tester = new CommandTester(new RequestBuildCommand($this->container->get('queue')));
+    $tester = new CommandTester($this->container->get(RequestBuildCommand::class));
     $tester->execute([]);
     $tester->assertCommandIsSuccessful();
     $tester->execute([]);

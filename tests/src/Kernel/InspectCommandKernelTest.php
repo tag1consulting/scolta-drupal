@@ -107,16 +107,10 @@ class InspectCommandKernelTest extends KernelTestBase {
   }
 
   /**
-   * A tester for the command, wired from the container.
+   * A tester for the command, as the container autowires it.
    */
   private function tester(): CommandTester {
-    return new CommandTester(new InspectCommand(
-      $this->container->get('config.factory'),
-      $this->container->get('scolta.index_build_runner'),
-      $this->container->get('scolta.index_locator'),
-      $this->container->get('entity_type.manager'),
-      $this->container->get('router.no_access_checks'),
-    ));
+    return new CommandTester($this->container->get(InspectCommand::class));
   }
 
   /**

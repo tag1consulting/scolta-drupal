@@ -56,14 +56,10 @@ class CleanupCommandPathResolutionKernelTest extends KernelTestBase {
   }
 
   /**
-   * A tester for the command, wired from the container.
+   * A tester for the command, as the container autowires it.
    */
   private function tester(): CommandTester {
-    return new CommandTester(new CleanupCommand(
-      \Drupal::service('config.factory'),
-      \Drupal::service('scolta.index_build_runner'),
-      \Drupal::service('logger.channel.scolta'),
-    ));
+    return new CommandTester($this->container->get(CleanupCommand::class));
   }
 
   /**

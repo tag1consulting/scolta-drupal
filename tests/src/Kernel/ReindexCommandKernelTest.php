@@ -73,13 +73,10 @@ class ReindexCommandKernelTest extends KernelTestBase {
   }
 
   /**
-   * A tester for the command, wired from the container.
+   * A tester for the command, as the container autowires it.
    */
   protected function tester(): CommandTester {
-    return new CommandTester(new ReindexCommand(
-      $this->container->get('scolta.content_gatherer'),
-      $this->container->get('scolta.reindexer'),
-    ));
+    return new CommandTester($this->container->get(ReindexCommand::class));
   }
 
 }

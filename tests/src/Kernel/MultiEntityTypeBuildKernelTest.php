@@ -25,7 +25,6 @@ use Symfony\Component\Console\Tester\CommandTester;
  */
 class MultiEntityTypeBuildKernelTest extends KernelTestBase {
 
-  use BuildCommandTrait;
   use ContentTypeCreationTrait;
 
   /**
@@ -181,7 +180,7 @@ class MultiEntityTypeBuildKernelTest extends KernelTestBase {
    * Runs scolta:build with its default options.
    */
   protected function runBuild(): void {
-    new CommandTester(new BuildCommand(...$this->buildCommandArguments()))->execute([]);
+    new CommandTester($this->container->get(BuildCommand::class))->execute([]);
   }
 
   /**

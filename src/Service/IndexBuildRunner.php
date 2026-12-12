@@ -11,6 +11,7 @@ use Drupal\Core\StreamWrapper\StreamWrapperManagerInterface;
 use Drush\Drush;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Console\Input\ArgvInput;
+use Symfony\Component\Process\PhpSubprocess;
 use Symfony\Component\Process\Process;
 use Tag1\Scolta\Config\MemoryBudgetConfig;
 use Tag1\Scolta\Export\ContentExporter;
@@ -324,11 +325,12 @@ class IndexBuildRunner {
     if (\PHP_SAPI !== 'cli') {
       throw new \RuntimeException(sprintf('%s needs a command-line process to run in, and this is not one.', $command));
     }
-    // The entry script, by absolute path: `dr` changes directory to the
-    // Drupal root before running a command, so a relative argv[0] no longer
-    // resolves.
-    $script = get_included_files()[0];
-    $arguments = [\PHP_BINARY, $script, $command];
+    // A separate process, not Application::doRun(): the point of the child is
+    // a fresh heap. PhpSubprocess carries this process's ini settings (a
+    // `php -d memory_limit=…` included) to the child. The entry script goes
+    // by absolute path: `dr` changes directory to the Drupal root before
+    // running a command, so a relative argv[0] no longer resolves.
+    $arguments = [get_included_files()[0], $command];
     $url = (new ArgvInput())->getParameterOption('--url', NULL);
     if (is_string($url) && $url !== '') {
       $arguments[] = '--url=' . $url;
@@ -341,7 +343,7 @@ class IndexBuildRunner {
         $arguments[] = '--' . $name . '=' . $value;
       }
     }
-    return new Process($arguments);
+    return new PhpSubprocess($arguments);
   }
 
   /**

@@ -40,7 +40,6 @@ use Tag1\Scolta\Storage\FilesystemDriver;
 #[AsCommand(
   name: self::NAME,
   description: 'Show what the index holds for an entity, by URL or by type and ID.',
-  aliases: ['sin'],
   usages: [
     self::NAME . ' /node/123',
     self::NAME . ' --entity-type=node --entity-id=123',

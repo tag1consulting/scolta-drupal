@@ -89,7 +89,7 @@ class IndexBuildRunnerChildProcessKernelTest extends KernelTestBase {
       $_SERVER['argv'] = $argv;
     }
 
-    $this->assertStringStartsWith(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(get_included_files()[0]) . " 'scolta:build'", $line);
+    $this->assertStringContainsString(escapeshellarg(get_included_files()[0]) . " 'scolta:build'", $line);
     $this->assertStringContainsString("'--url=https://example.com/sub'", $line);
     $this->assertStringContainsString("'--resume' '--chunk-size=2'", $line);
     $this->assertStringNotContainsString('--force', $line, 'FALSE omits the option');

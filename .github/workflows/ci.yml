@@ -274,7 +274,7 @@ jobs:
         include:
           - cell: lowest
             php: '8.3'
-            drupal-core: '~11.3.0'
+            drupal-core: '~11.4.0'
             composer-flags: '--prefer-lowest --prefer-stable'
           - cell: highest
             php: '8.4'

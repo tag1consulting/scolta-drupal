@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Drupal\Tests\scolta\Kernel;
 
 use Composer\Autoload\ClassLoader;
-use Drupal\Core\DependencyInjection\Compiler\ConsoleCompilerPass;
 use Drupal\KernelTests\KernelTestBase;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\ApplicationTester;
@@ -16,9 +15,7 @@ use Symfony\Component\Yaml\Yaml;
  *
  * The other command tests build each command by hand; this one goes through
  * the real application, so it proves the discovery and the autowiring of
- * every constructor (the #[Autowire] service names included). Core gained
- * module command discovery in 11.4; on an earlier core there is nothing to
- * test.
+ * every constructor (the #[Autowire] service names included).
  *
  * @group scolta
  * @runTestsInSeparateProcesses
@@ -35,9 +32,6 @@ class DrApplicationKernelTest extends KernelTestBase {
    */
   protected function setUp(): void {
     parent::setUp();
-    if (!class_exists(ConsoleCompilerPass::class)) {
-      $this->markTestSkipped('This core has no `dr` command discovery.');
-    }
     $this->installConfig(['scolta']);
   }
 

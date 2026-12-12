@@ -33,7 +33,6 @@ use Symfony\Component\Console\Tester\CommandTester;
  */
 class ScopedBuildKernelTest extends KernelTestBase {
 
-  use BuildCommandTrait;
   use ContentTypeCreationTrait;
 
   /**
@@ -120,7 +119,7 @@ class ScopedBuildKernelTest extends KernelTestBase {
         $input['--' . $name] = $value;
       }
     }
-    new CommandTester(new BuildCommand(...$this->buildCommandArguments()))->execute($input);
+    new CommandTester($this->container->get(BuildCommand::class))->execute($input);
   }
 
   /**

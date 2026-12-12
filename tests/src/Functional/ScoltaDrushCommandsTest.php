@@ -12,7 +12,7 @@ use Symfony\Component\Yaml\Yaml;
  * Proves the Scolta commands are registered and wired under Drush 13.
  *
  * Runs real drush invocations against an installed site, so it covers the
- * Drupal\scolta\Drush\Commands wrappers and DrushCommandTrait as well as
+ * Drupal\scolta\Drush\Commands wrappers as well as
  * the commands. Commands that need real fixtures (a built index, an AI key)
  * get a smoke invocation only. The same commands under Drupal's `dr` are
  * covered by \Drupal\Tests\scolta\Kernel\DrApplicationKernelTest.

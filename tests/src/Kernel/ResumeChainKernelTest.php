@@ -28,7 +28,6 @@ use Symfony\Component\Console\Tester\CommandTester;
  */
 class ResumeChainKernelTest extends KernelTestBase {
 
-  use BuildCommandTrait;
   use ContentTypeCreationTrait;
 
   /**
@@ -119,8 +118,16 @@ class ResumeChainKernelTest extends KernelTestBase {
    */
   protected function runYieldingBuild(bool $resume): string {
     $test = $this;
+    $c = $this->container;
     // Attributes are not inherited, so the double declares the command again.
-    $command = new #[AsCommand(name: BuildCommand::NAME)] class(...$this->buildCommandArguments()) extends BuildCommand {
+    $command = new #[AsCommand(name: BuildCommand::NAME)] class(
+      $c->get('scolta.index_build_runner'),
+      $c->get('scolta.content_gatherer'),
+      $c->get('scolta.ai_service'),
+      $c->get('cache_tags.invalidator'),
+      $c->get('cache.scolta'),
+      $c->get('logger.channel.scolta'),
+    ) extends BuildCommand {
 
       /**
        * The test that owns this command double.

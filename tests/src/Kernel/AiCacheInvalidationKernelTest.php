@@ -160,7 +160,7 @@ class AiCacheInvalidationKernelTest extends KernelTestBase {
     $this->container->get('scolta.amazee_cache_driver')->set(KeyExpiryRecovery::CACHE_KEY_AUTH_FAILURE, time(), 3600);
 
     $c = $this->container;
-    new CommandTester(new ClearCacheCommand($c->get('cache.scolta')))->execute([]);
+    new CommandTester($c->get(ClearCacheCommand::class))->execute([]);
 
     $this->assertFalse($c->get('cache.scolta')->get('scolta_expand_0_abc'), 'clear-cache must empty the cache.scolta bin');
     $this->assertNotFalse($c->get('cache.default')->get('other_module_entry'), 'clear-cache must leave other modules\' entries alone');
