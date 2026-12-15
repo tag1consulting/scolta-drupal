@@ -11,14 +11,15 @@ use Tag1\Scolta\Index\ProgressReporterInterface;
 /**
  * Routes IndexBuildOrchestrator progress callbacks to a Symfony ProgressBar.
  *
- * Drush exposes the Symfony Console output interface, so we use a standard
- * Symfony ProgressBar here. This gives operators live chunk-by-chunk feedback
- * during long builds instead of a silent 50-minute wait.
+ * The scolta:build command runs under Symfony Console, from Drupal's `dr` or
+ * from Drush, so this is a standard Symfony ProgressBar. This gives operators
+ * live chunk-by-chunk feedback during long builds instead of a silent
+ * 50-minute wait.
  *
- * @since 1.0.0-rc1
+ * @since 2.0.0
  * @stability experimental
  */
-class DrushProgressReporter implements ProgressReporterInterface {
+class ConsoleProgressReporter implements ProgressReporterInterface {
 
   /**
    * The active Symfony ProgressBar, or NULL when no build is running.
@@ -28,10 +29,10 @@ class DrushProgressReporter implements ProgressReporterInterface {
   private ?ProgressBar $bar = NULL;
 
   /**
-   * Constructs a DrushProgressReporter.
+   * Constructs a ConsoleProgressReporter.
    *
    * @param \Symfony\Component\Console\Output\OutputInterface $output
-   *   The Drush output interface to write progress to.
+   *   The console output to write progress to.
    */
   public function __construct(private readonly OutputInterface $output) {}
 

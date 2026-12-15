@@ -6,19 +6,19 @@ namespace Drupal\Tests\scolta\Kernel;
 
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
-use Drupal\scolta\Commands\ScoltaCommands;
+use Drupal\scolta\Command\BuildCommand;
 use Drupal\Tests\node\Traits\ContentTypeCreationTrait;
-use Drush\Log\DrushLoggerManager;
-use Symfony\Component\Console\Output\NullOutput;
 use Tag1\Scolta\Index\IndexBuildOrchestrator;
 use Tag1\Scolta\Index\ResumeChainRunner;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * An operator's `--resume` drives the chain the same way a fresh build does.
  *
  * Observed on Share My Lesson staging (2026-09-10, 124,053 entities): every
- * hand-launched `drush scolta:build --resume` indexed one segment and stopped
- * with "Re-run `drush scolta:build --resume` to continue". The command took
+ * hand-launched `scolta:build --resume` indexed one segment and stopped
+ * with "Re-run `scolta:build --resume` to continue". The command took
  * any `--resume` for a segment spawned by its own chain, which must report to
  * its parent rather than chain again; the parent is now the only process
  * that sets ResumeChainRunner::SEGMENT_ENV, and the flag alone no longer
@@ -118,21 +118,16 @@ class ResumeChainKernelTest extends KernelTestBase {
    */
   protected function runYieldingBuild(bool $resume): string {
     $test = $this;
-    $commands = new class(
-      $this->container->get('config.factory'),
-      $this->container->get('cache.scolta'),
-      $this->container->get('scolta.ai_service'),
-      $this->container->get('stream_wrapper_manager'),
-      $this->container->get('scolta.content_gatherer'),
-      $this->container->get('file_system'),
-      $this->container->get('cache_tags.invalidator'),
-      $this->container->get('scolta.index_locator'),
-      $this->container->get('scolta.index_build_runner'),
-      $this->container->get('queue'),
-      $this->container->get('entity_type.manager'),
-      $this->container->get('scolta.reindexer'),
-      $this->container->get('router.no_access_checks'),
-    ) extends ScoltaCommands {
+    $c = $this->container;
+    // Attributes are not inherited, so the double declares the command again.
+    $command = new #[AsCommand(name: BuildCommand::NAME)] class(
+      $c->get('scolta.index_build_runner'),
+      $c->get('scolta.content_gatherer'),
+      $c->get('scolta.ai_service'),
+      $c->get('cache_tags.invalidator'),
+      $c->get('cache.scolta'),
+      $c->get('logger.channel.scolta'),
+    ) extends BuildCommand {
 
       /**
        * The test that owns this command double.
@@ -156,23 +151,15 @@ class ResumeChainKernelTest extends KernelTestBase {
       }
 
     };
-    $commands->test = $test;
-    $commands->setLogger(new DrushLoggerManager());
-    $commands->setOutput(new NullOutput());
+    $command->test = $test;
 
     $this->spawned = NULL;
     try {
-      $commands->build([
-        'entity-type' => 'node',
-        'bundle' => '',
-        'entity-ids' => '',
-        'force' => FALSE,
-        'memory-budget' => NULL,
-        'chunk-size' => 2,
-        'resume' => $resume,
-        'restart' => FALSE,
-        'reset-ledger' => FALSE,
-      ]);
+      $input = ['--entity-type' => 'node', '--chunk-size' => '2'];
+      if ($resume) {
+        $input['--resume'] = TRUE;
+      }
+      (new CommandTester($command))->execute($input);
     }
     catch (\RuntimeException $e) {
       return $e->getMessage();
@@ -199,7 +186,7 @@ class ResumeChainKernelTest extends KernelTestBase {
 
     putenv(ResumeChainRunner::SEGMENT_ENV . '=1');
     $message = $this->runYieldingBuild(resume: TRUE);
-    $this->assertStringContainsString('Re-run `drush scolta:build --resume` to continue', $message);
+    $this->assertStringContainsString('Re-run `scolta:build --resume` to continue', $message);
     $this->assertNull($this->spawned, 'A segment must not spawn a segment.');
   }
 

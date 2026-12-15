@@ -35,8 +35,6 @@ parameters:
     - scripts/*
     - web/*
     - vendor/*
-    # Drush commands require drush/drush which is not a dev dependency.
-    - src/Commands/ScoltaCommands.php
     # search_api is no longer a dependency; this stub exists only for update 10008.
     - src/Plugin/search_api/backend/ScoltaBackend.php
   ignoreErrors:
