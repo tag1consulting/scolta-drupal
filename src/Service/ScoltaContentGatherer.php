@@ -306,11 +306,11 @@ class ScoltaContentGatherer {
    * that is a memory bound. When a TimestampManifest is provided and $force is
    * false, an entity whose changed timestamp and access fingerprint match its
    * manifest entry is yielded as CachedContentReference objects without being
-   * loaded; the ID query that returned it is access checked as anonymous, so
-   * an entity whose grant rows deny anonymous is never reused. Changed or new
-   * entities are loaded, rendered as anonymous and yielded as ContentItem
-   * objects, and the manifest records them with their hash and the access
-   * fingerprint.
+   * loaded; every ID page is filtered through an access checked query as
+   * anonymous, so an entity whose grant rows deny anonymous is never reused.
+   * Changed or new entities are loaded, rendered as anonymous and yielded as
+   * ContentItem objects, and the manifest records them with their hash and
+   * the access fingerprint.
    *
    * $force suppresses the skip, not the record: put() is also what marks an
    * entity seen, and pruneAndSave() deletes whatever was not seen.
@@ -376,31 +376,37 @@ class ScoltaContentGatherer {
     $fingerprint = $manifest !== NULL ? $this->accessFingerprint() : '';
 
     while (TRUE) {
-      $idPage = $this->asAnonymous(function () use ($storage, $idKey, $lastId, $resumeBoundary, $entityType, $bundle): array {
-        $query = $storage->getQuery()
-          ->accessCheck(TRUE)
-          ->range(0, self::ID_PAGE_SIZE)
-          ->sort($idKey, 'ASC');
-        $this->publishedOnly($query, $entityType);
-        $this->bundlesOnly($query, $entityType, $bundle);
-
-        if ($lastId !== NULL) {
-          $query->condition($idKey, $lastId, '>');
-        }
-        elseif ($resumeBoundary !== NULL) {
-          $query->condition($idKey, $resumeBoundary, '>=');
-        }
-
-        return $query->execute();
-      });
-      if (empty($idPage)) {
+      // The page is selected without access checking and then filtered through
+      // publishedIds(), which is. Access checking the keyset query itself let
+      // an access module's query alter defeat the primary key range scan: on
+      // a 124k node corpus with Group, its joins and GROUP BY made every page
+      // read and filesort all ~69,000 published rows (70-95 ms a page), where
+      // the two queries together take about 2 ms.
+      $query = $storage->getQuery()
+        ->accessCheck(FALSE)
+        ->range(0, self::ID_PAGE_SIZE)
+        ->sort($idKey, 'ASC');
+      $this->publishedOnly($query, $entityType);
+      $this->bundlesOnly($query, $entityType, $bundle);
+      if ($lastId !== NULL) {
+        $query->condition($idKey, $lastId, '>');
+      }
+      elseif ($resumeBoundary !== NULL) {
+        $query->condition($idKey, $resumeBoundary, '>=');
+      }
+      $candidates = $query->execute();
+      if (empty($candidates)) {
         break;
       }
 
       // The query sorts ascending, so the last value is the high-water mark
-      // this page advances the cursor to.
-      $lastId = end($idPage);
-      reset($idPage);
+      // this page advances the cursor to, whether or not anonymous may view
+      // it.
+      $lastId = end($candidates);
+      $idPage = array_intersect($candidates, $this->publishedIds($entityType, $candidates));
+      if (empty($idPage)) {
+        continue;
+      }
 
       // One version lookup per ID page rather than per load batch: a single
       // direct SELECT over the data table answers the skip question for every
@@ -573,7 +579,7 @@ class ScoltaContentGatherer {
   }
 
   /**
-   * Gather one load batch of IDs the access checked ID query returned.
+   * Gather one load batch of IDs that passed the access checked ID filter.
    *
    * Entities with a fresh manifest record rendered under $fingerprint are
    * yielded from it without loading; the rest are loaded, rendered as

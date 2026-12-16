@@ -18,7 +18,7 @@ use Tag1\Scolta\Storage\FilesystemDriver;
  *
  * A cold walk also releases the access results it cached.
  *
- * Unchanged entities the access checked ID query still returns are served
+ * Unchanged entities the access checked ID filter still returns are served
  * from the timestamp manifest. Loading and rendering them again on every
  * build made a warm build over 2,000 nodes cost 6,021 queries instead of 21.
  *
@@ -83,9 +83,9 @@ class WarmGatherCostKernelTest extends KernelTestBase {
     $this->assertSame([], (new \ReflectionProperty($handler, 'accessCache'))->getValue($handler), 'The cold walk released the access results it cached.');
 
     $walks = [
-      // Per ID page: the access checked ID query and the timestamp SELECT,
-      // plus one ID query that finds the end.
-      'gather' => [fn(TimestampManifest $m) => $gatherer->gather('node', '', 'Test', NULL, $m), 2 * $pages + 1],
+      // Per ID page: the keyset ID query, the access checked IN query and the
+      // timestamp SELECT, plus one ID query that finds the end.
+      'gather' => [fn(TimestampManifest $m) => $gatherer->gather('node', '', 'Test', NULL, $m), 3 * $pages + 1],
       // Per ID page: the access checked IN query and the timestamp SELECT.
       'gatherByIds' => [fn(TimestampManifest $m) => $gatherer->gatherByIds('node', $ids, 'Test', $m), 2 * $pages],
     ];
