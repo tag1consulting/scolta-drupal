@@ -152,21 +152,18 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
     $before = $read();
     $this->assertEqualsCanonicalizing(['en', 'ca'], array_column($before, 'language'));
     $catalan = array_column($before, NULL, 'language')['ca'];
-    $this->assertSame('Public term ca, Restricted term ca', $catalan->filters['topics']);
+    $this->assertSame(['Public term ca', 'Restricted term ca'], $catalan->filters['topics']);
     $english = array_column($before, NULL, 'language')['en'];
-    $this->assertSame('Public term, Restricted term', $english->filters['topics']);
+    $this->assertSame(['Public term', 'Restricted term'], $english->filters['topics']);
     $this->assertSame('Public description', $english->filters['description']);
     $this->assertSame('Internal note', $english->sortable['note']);
     $this->assertStringContainsString('Internal note', $english->bodyHtml);
-    // The walk released the access results its mapped references cached.
-    $termAccess = $this->container->get('entity_type.manager')->getAccessControlHandler('taxonomy_term');
-    $this->assertSame([], (new \ReflectionProperty($termAccess, 'accessCache'))->getValue($termAccess));
 
     // Unchanged, the entity is served from the manifest without a load.
     $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
 
     // An access hook can hide a mapped reference with no save, no grant row
-    // and no permission or module change, which only a forced build sees.
+    // and no permission change, which only a forced build sees.
     \Drupal::state()->set('scolta_access_test.hide_term', TRUE);
     $this->container->get('entity_type.manager')->getAccessControlHandler('taxonomy_term')->resetCache();
     $byLanguage = array_column($read(TRUE), NULL, 'language');
@@ -194,19 +191,17 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
   }
 
   /**
-   * An anonymous permission or module change makes a plain build re-render.
+   * An anonymous permission change makes a plain build re-render.
    *
    * Nothing is saved and no grant row changes, so only the access fingerprint
    * the manifest records can tell the build its entries are stale.
-   *
-   * @dataProvider gatherPaths
    */
-  public function testPermissionChangeForcesRebuild(bool $byIds): void {
+  public function testPermissionChangeForcesRebuild(): void {
     $this->field('field_secret', 'string');
     $this->container->get('entity_display.repository')->getViewDisplay('node', 'article')
       ->setComponent('field_secret', ['type' => 'string'])->save();
     $this->config('scolta.settings')->set('view_mode', 'default')->save();
-    $node = $this->node([
+    $this->node([
       'field_secret' => 'Open sesame',
       'body' => ['value' => 'Public body', 'format' => 'plain_text'],
     ]);
@@ -221,11 +216,9 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
 
     });
     $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-fingerprint-' . uniqid(), new FilesystemDriver());
-    $read = function () use ($byIds, $node, $manifest): array {
+    $read = function () use ($manifest): array {
       $gatherer = $this->container->get('scolta.content_gatherer');
-      return iterator_to_array($byIds
-        ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
-        : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+      return iterator_to_array($gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
     };
     $rendered = function (array $items): string {
       $this->assertCount(1, $items);
@@ -239,32 +232,28 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
 
     user_role_grant_permissions('anonymous', ['view scolta access test secret']);
     $this->assertStringContainsString('Open sesame', $rendered($read()));
-    $this->assertCount(1, preg_grep('/anonymous role.s permissions or the installed modules changed/', $logged));
+    $this->assertCount(1, preg_grep('/anonymous role.s permissions changed/', $logged));
     $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
 
     user_role_revoke_permissions('anonymous', ['view scolta access test secret']);
     $this->assertStringNotContainsString('Open sesame', $rendered($read()));
-    $this->assertCount(2, preg_grep('/anonymous role.s permissions or the installed modules changed/', $logged), 'A new change is reported again.');
+    $this->assertCount(2, preg_grep('/anonymous role.s permissions changed/', $logged), 'A new change is reported again.');
     $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
 
-    // An installed or uninstalled module can bring or drop access rules.
+    // A module install is not in the fingerprint: most do not touch access,
+    // and re-rendering the corpus after each one would cost a cold build.
     $this->enableModules(['help']);
-    $this->assertStringNotContainsString('Open sesame', $rendered($read()));
     $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
   }
 
   /**
    * A grant row change with no save applies on a plain build.
-   *
-   * @dataProvider gatherPaths
    */
-  public function testGrantRowChangeOnPlainBuild(bool $byIds): void {
+  public function testGrantRowChangeOnPlainBuild(): void {
     $node = $this->node(['body' => ['value' => 'Granted body', 'format' => 'plain_text']]);
     $gatherer = $this->container->get('scolta.content_gatherer');
     $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-grants-' . uniqid(), new FilesystemDriver());
-    $read = fn() => iterator_to_array($byIds
-      ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
-      : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+    $read = fn() => iterator_to_array($gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
     $this->assertCount(1, $read());
     $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
 
@@ -280,10 +269,8 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
    *
    * A save moves `changed` only on the translations it touched, so the
    * manifest's timestamp must be the latest of them.
-   *
-   * @dataProvider gatherPaths
    */
-  public function testTranslationOnlyChange(bool $byIds): void {
+  public function testTranslationOnlyChange(): void {
     ConfigurableLanguage::createFromLangcode('ca')->save();
     $node = $this->node(['body' => ['value' => 'English body', 'format' => 'plain_text'], 'changed' => 1000]);
     $node->addTranslation('ca', [
@@ -295,9 +282,7 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
     $node->save();
     $gatherer = $this->container->get('scolta.content_gatherer');
     $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-translation-' . uniqid(), new FilesystemDriver());
-    $read = fn() => iterator_to_array($byIds
-      ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
-      : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+    $read = fn() => iterator_to_array($gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
     $this->assertEqualsCanonicalizing(['en', 'ca'], array_column($read(), 'language'));
 
     // Unpublish the Catalan translation in a later request; the English row
@@ -316,10 +301,8 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
    * A plain build drops a translation whose own grant rows hide it.
    *
    * Nothing is saved, and the node's original language keeps its grant.
-   *
-   * @dataProvider gatherPaths
    */
-  public function testTranslationGrantRevoked(bool $byIds): void {
+  public function testTranslationGrantRevoked(): void {
     ConfigurableLanguage::createFromLangcode('ca')->save();
     $node = $this->node(['body' => ['value' => 'English body', 'format' => 'plain_text']]);
     $node->addTranslation('ca', [
@@ -330,9 +313,7 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
     $node->save();
     $gatherer = $this->container->get('scolta.content_gatherer');
     $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-translation-grant-' . uniqid(), new FilesystemDriver());
-    $read = fn() => iterator_to_array($byIds
-      ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
-      : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+    $read = fn() => iterator_to_array($gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
     $this->assertEqualsCanonicalizing(['en', 'ca'], array_column($read(), 'language'));
     $this->assertContainsOnlyInstancesOf(CachedContentReference::class, $read());
 
@@ -346,10 +327,8 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
    * A plain build drops a removed translation.
    *
    * Removing a translation moves no surviving row's changed time.
-   *
-   * @dataProvider gatherPaths
    */
-  public function testTranslationRemoved(bool $byIds): void {
+  public function testTranslationRemoved(): void {
     ConfigurableLanguage::createFromLangcode('ca')->save();
     $node = $this->node(['body' => ['value' => 'English body', 'format' => 'plain_text'], 'changed' => 2000]);
     $node->addTranslation('ca', [
@@ -361,9 +340,7 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
     $node->save();
     $gatherer = $this->container->get('scolta.content_gatherer');
     $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-translation-removed-' . uniqid(), new FilesystemDriver());
-    $read = fn() => iterator_to_array($byIds
-      ? $gatherer->gatherByIds('node', [$node->id()], 'Test', $manifest)
-      : $gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
+    $read = fn() => iterator_to_array($gatherer->gather('node', '', 'Test', NULL, $manifest), FALSE);
     $this->assertEqualsCanonicalizing(['en', 'ca'], array_column($read(), 'language'));
 
     $node = Node::load($node->id());

@@ -47,13 +47,13 @@ use Tag1\Scolta\Index\TimestampManifest;
  * without being loaded or rendered, so a warm build costs a few queries per
  * ID page however large the corpus. Each manifest record carries the access
  * fingerprint it was rendered under (accessFingerprint(): the anonymous
- * role's permissions and the installed modules), and a record from any other
+ * role's permissions and admin flag), and a record from any other
  * fingerprint, or from a release that did not record one, is not reused, so a
- * permission or module change re-renders every entity as --force would. An
- * access change with no entity save, no grant row change and no permission or
- * module change (an access hook's or field access's own logic, a referenced
- * or parent entity's access) reaches unchanged entities only on a --force
- * build.
+ * permission change re-renders every entity as --force would. An access
+ * change with no entity save, no grant row change and no permission change (a
+ * module installed or uninstalled, an access hook's or field access's own
+ * logic, a referenced or parent entity's access) reaches unchanged entities
+ * only on a --force build.
  *
  * @since 1.0.0-rc1
  * @stability experimental
@@ -251,7 +251,9 @@ class ScoltaContentGatherer {
    * it saves nothing, so the timestamp cannot tell. One access checked query
    * per language, over the entities of the page that have more than one
    * translation, asks for each language's own rows. A monolingual corpus runs
-   * none.
+   * none, and neither does any type but node or a site where no module
+   * implements hook_node_grants(): in core only node's query alter reads the
+   * langcode metadata, and it does nothing without a grants module.
    *
    * @param string $entityType
    *   The entity type.
@@ -262,6 +264,9 @@ class ScoltaContentGatherer {
    *   Entity ID => languages anonymous may not view by their grant rows.
    */
   private function hiddenTranslations(string $entityType, array $versions): array {
+    if ($entityType !== 'node' || !$this->moduleHandler->hasImplementations('node_grants')) {
+      return [];
+    }
     $byLanguage = [];
     foreach ($versions as $id => $version) {
       if (count($version['langs'] ?? []) > 1) {
@@ -433,21 +438,19 @@ class ScoltaContentGatherer {
   /**
    * A fingerprint of the build wide inputs to anonymous access.
    *
-   * The sorted permissions and admin flag of the anonymous role and the
-   * sorted list of installed modules: everything that can change what an
-   * anonymous visitor may view without saving an entity or touching a node
-   * grant row (an access module being enabled or uninstalled changes
-   * visibility with no save), cheap enough to read once per walk. Each
-   * manifest record carries the fingerprint it was rendered under, and a
-   * record from any other is not reused.
+   * The sorted permissions and admin flag of the anonymous role: a direct
+   * access change that saves no entity and touches no node grant row, rare
+   * enough that re-rendering the corpus on it is affordable. The module list
+   * is left out on purpose: most module changes do not touch access, and
+   * re-rendering the corpus after every deploy that changes it would cost a
+   * cold build. Each manifest record carries the fingerprint it was rendered
+   * under, and a record from any other is not reused.
    */
   private function accessFingerprint(): string {
     $role = $this->configFactory->get('user.role.' . AccountInterface::ANONYMOUS_ROLE);
     $permissions = (array) $role->get('permissions');
     sort($permissions);
-    $modules = array_keys($this->moduleHandler->getModuleList());
-    sort($modules);
-    return hash('xxh128', serialize([(bool) $role->get('is_admin'), $permissions, $modules]));
+    return hash('xxh128', serialize([(bool) $role->get('is_admin'), $permissions]));
   }
 
   /**
@@ -658,7 +661,7 @@ class ScoltaContentGatherer {
   private function reportAccessChange(string $fingerprint): void {
     if ($this->reportedFingerprint !== $fingerprint) {
       $this->reportedFingerprint = $fingerprint;
-      $this->logger->notice('Re-rendering indexed content as --force would: the anonymous role\'s permissions or the installed modules changed since it was indexed, or it was indexed before access was recorded.');
+      $this->logger->notice('Re-rendering indexed content as --force would: the anonymous role\'s permissions changed since it was indexed, or it was indexed before access was recorded.');
     }
   }
 
