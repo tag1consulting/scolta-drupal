@@ -505,11 +505,11 @@ class ScoltaRebuildWorker extends QueueWorkerBase implements ContainerFactoryPlu
         // Renew the Drupal lock while the child holds the state lock, so
         // a tick during a child segment still exits at the lock instead of
         // reaching the state directory and reading contention as a failure.
-        return $this->runner->runDrush('scolta:build', $options, $env, fn() => $this->lock->acquire(IndexBuildRunner::LOCK_NAME, self::LOCK_TIMEOUT));
+        return $this->runner->runCommand('scolta:build', $options, $env, fn() => $this->lock->acquire(IndexBuildRunner::LOCK_NAME, self::LOCK_TIMEOUT));
       }, $this->forced() ? ['force' => TRUE] : []);
     }
     catch (\RuntimeException $e) {
-      // Drush could not launch a child here; the marker carries the build to
+      // No child could be launched here; the marker carries the build to
       // the next tick instead. Anything else is a bug and propagates.
       $this->logger->warning($e->getMessage());
       return NULL;

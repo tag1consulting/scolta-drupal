@@ -5,9 +5,8 @@ declare(strict_types=1);
 namespace Drupal\Tests\scolta\Kernel;
 
 use Drupal\KernelTests\KernelTestBase;
-use Drupal\scolta\Commands\ScoltaCommands;
-use Drush\Log\DrushLoggerManager;
-use Psr\Log\AbstractLogger;
+use Drupal\scolta\Command\CleanupCommand;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * `scolta:cleanup --dry-run` changes nothing on disk.
@@ -18,8 +17,8 @@ use Psr\Log\AbstractLogger;
  * directory every time it ran. The rename is now held back and the directory
  * is reported as pending instead.
  *
- * Drush is not involved: the command object is built from the same container
- * services drush.services.yml passes it and called directly. The output dir is
+ * The command object is built from container services and driven through a
+ * CommandTester. The output dir is
  * a real temp path rather than public://, because KernelTestBase mounts
  * public:// on vfsStream and scolta-php's FilesystemDriver rejects a path with
  * a scheme in it outright.
@@ -41,13 +40,6 @@ class CleanupCommandDryRunKernelTest extends KernelTestBase {
   private string $outputDir;
 
   /**
-   * Collects what the command logged.
-   *
-   * @var \Psr\Log\AbstractLogger
-   */
-  private AbstractLogger $recorder;
-
-  /**
    * {@inheritdoc}
    */
   protected function setUp(): void {
@@ -60,50 +52,13 @@ class CleanupCommandDryRunKernelTest extends KernelTestBase {
       ->set('pagefind.output_dir', $this->outputDir)
       ->save();
 
-    $this->recorder = new class() extends AbstractLogger {
-
-      /**
-       * Every record logged, as "level: message".
-       *
-       * @var array
-       */
-      public array $records = [];
-
-      /**
-       * {@inheritdoc}
-       */
-      public function log($level, $message, array $context = []): void {
-        $this->records[] = $level . ': ' . $message;
-      }
-
-    };
   }
 
   /**
-   * The command object, wired the way drush.services.yml wires it.
+   * A tester for the command, as the container autowires it.
    */
-  private function commands(): ScoltaCommands {
-    $commands = new ScoltaCommands(
-      \Drupal::service('config.factory'),
-      \Drupal::service('cache.scolta'),
-      \Drupal::service('scolta.ai_service'),
-      \Drupal::service('stream_wrapper_manager'),
-      \Drupal::service('scolta.content_gatherer'),
-      \Drupal::service('file_system'),
-      \Drupal::service('cache_tags.invalidator'),
-      \Drupal::service('scolta.index_locator'),
-      \Drupal::service('scolta.index_build_runner'),
-      \Drupal::service('queue'),
-      \Drupal::service('entity_type.manager'),
-      \Drupal::service('scolta.reindexer'),
-      \Drupal::service('router.no_access_checks'),
-    );
-
-    $logger = new DrushLoggerManager();
-    $logger->add('test', $this->recorder);
-    $commands->setLogger($logger);
-
-    return $commands;
+  private function tester(): CommandTester {
+    return new CommandTester($this->container->get(CleanupCommand::class));
   }
 
   /**
@@ -129,13 +84,14 @@ class CleanupCommandDryRunKernelTest extends KernelTestBase {
   public function testDryRunDoesNotRetireTheOldDirectory(): void {
     $oldDir = $this->makeOldDir();
 
-    $this->commands()->cleanup(['dry-run' => TRUE]);
+    $tester = $this->tester();
+    $tester->execute(['--dry-run' => TRUE]);
 
     $this->assertFileExists($oldDir . '/fragment/stale.pf_fragment',
       '--dry-run must not rename .scolta-old into trash.');
     $this->assertSame([], $this->trashDirs(),
       '--dry-run must not create a trash directory.');
-    $this->assertStringContainsString($oldDir, implode("\n", $this->recorder->records),
+    $this->assertStringContainsString($oldDir, $tester->getDisplay(),
       'A directory a real run would delete must appear in the dry run listing.');
   }
 
@@ -145,7 +101,7 @@ class CleanupCommandDryRunKernelTest extends KernelTestBase {
   public function testRealRunRetiresAndDeletesTheOldDirectory(): void {
     $oldDir = $this->makeOldDir();
 
-    $this->commands()->cleanup();
+    $this->tester()->execute([]);
 
     $this->assertDirectoryDoesNotExist($oldDir);
     $this->assertSame([], $this->trashDirs());

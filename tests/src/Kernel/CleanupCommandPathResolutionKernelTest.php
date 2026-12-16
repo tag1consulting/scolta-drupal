@@ -5,9 +5,8 @@ declare(strict_types=1);
 namespace Drupal\Tests\scolta\Kernel;
 
 use Drupal\KernelTests\KernelTestBase;
-use Drupal\scolta\Commands\ScoltaCommands;
-use Drush\Log\DrushLoggerManager;
-use Psr\Log\AbstractLogger;
+use Drupal\scolta\Command\CleanupCommand;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * `scolta:cleanup` refuses to run when it cannot resolve its output directory.
@@ -18,8 +17,8 @@ use Psr\Log\AbstractLogger;
  * to RetiredIndexTrash anyway and die on scolta-php's `Stream wrappers are not
  * allowed in file paths`, which names neither the setting nor its value.
  *
- * Drush is not involved: the command object is built from the same container
- * services drush.services.yml passes it and called directly, so this needs a
+ * The command object is built from container services and driven through a
+ * CommandTester, so this needs a
  * real container and a writable directory and nothing more. That directory is
  * a real temp path rather than public://, because KernelTestBase mounts
  * public:// on vfsStream and scolta-php's FilesystemDriver rejects a path with
@@ -42,13 +41,6 @@ class CleanupCommandPathResolutionKernelTest extends KernelTestBase {
   private string $outputDir;
 
   /**
-   * Collects what the command logged.
-   *
-   * @var \Psr\Log\AbstractLogger
-   */
-  private AbstractLogger $recorder;
-
-  /**
    * {@inheritdoc}
    */
   protected function setUp(): void {
@@ -61,50 +53,13 @@ class CleanupCommandPathResolutionKernelTest extends KernelTestBase {
       ->set('pagefind.output_dir', $this->outputDir)
       ->save();
 
-    $this->recorder = new class() extends AbstractLogger {
-
-      /**
-       * Every record logged, as "level: message".
-       *
-       * @var array
-       */
-      public array $records = [];
-
-      /**
-       * {@inheritdoc}
-       */
-      public function log($level, $message, array $context = []): void {
-        $this->records[] = $level . ': ' . $message;
-      }
-
-    };
   }
 
   /**
-   * The command object, wired the way drush.services.yml wires it.
+   * A tester for the command, as the container autowires it.
    */
-  private function commands(): ScoltaCommands {
-    $commands = new ScoltaCommands(
-      \Drupal::service('config.factory'),
-      \Drupal::service('cache.scolta'),
-      \Drupal::service('scolta.ai_service'),
-      \Drupal::service('stream_wrapper_manager'),
-      \Drupal::service('scolta.content_gatherer'),
-      \Drupal::service('file_system'),
-      \Drupal::service('cache_tags.invalidator'),
-      \Drupal::service('scolta.index_locator'),
-      \Drupal::service('scolta.index_build_runner'),
-      \Drupal::service('queue'),
-      \Drupal::service('entity_type.manager'),
-      \Drupal::service('scolta.reindexer'),
-      \Drupal::service('router.no_access_checks'),
-    );
-
-    $logger = new DrushLoggerManager();
-    $logger->add('test', $this->recorder);
-    $commands->setLogger($logger);
-
-    return $commands;
+  private function tester(): CommandTester {
+    return new CommandTester($this->container->get(CleanupCommand::class));
   }
 
   /**
@@ -117,15 +72,16 @@ class CleanupCommandPathResolutionKernelTest extends KernelTestBase {
       ->set('pagefind.output_dir', 'private://scolta-pagefind')
       ->save();
 
+    $tester = $this->tester();
     try {
-      $this->commands()->cleanup();
-      $this->fail('cleanup() must not return normally when the output dir cannot be resolved.');
+      $tester->execute([]);
+      $this->fail('The command must not return normally when the output dir cannot be resolved.');
     }
     catch (\RuntimeException $e) {
       $this->assertStringContainsString('private://scolta-pagefind', $e->getMessage());
     }
 
-    $this->assertSame([], $this->recorder->records,
+    $this->assertSame('', $tester->getDisplay(),
       'A command that cannot resolve its output dir must not report an outcome it never reached.');
   }
 
@@ -137,7 +93,7 @@ class CleanupCommandPathResolutionKernelTest extends KernelTestBase {
     mkdir($trashDir . '/fragment', 0755, TRUE);
     file_put_contents($trashDir . '/fragment/stale.pf_fragment', 'x');
 
-    $this->commands()->cleanup();
+    $this->tester()->execute([]);
 
     $this->assertDirectoryDoesNotExist($trashDir);
   }

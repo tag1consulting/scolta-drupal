@@ -6,14 +6,13 @@ namespace Drupal\Tests\scolta\Kernel;
 
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
-use Drupal\scolta\Commands\ScoltaCommands;
+use Drupal\scolta\Command\BuildCommand;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\Tests\node\Traits\ContentTypeCreationTrait;
-use Drush\Log\DrushLoggerManager;
-use Symfony\Component\Console\Output\NullOutput;
 use Tag1\Scolta\Index\PageTableLedger;
 use Tag1\Scolta\Storage\FilesystemDriver;
+use Symfony\Component\Console\Tester\CommandTester;
 
 /**
  * One index can hold more than one entity type.
@@ -179,37 +178,10 @@ class MultiEntityTypeBuildKernelTest extends KernelTestBase {
   }
 
   /**
-   * The real command, wired for a process that has no Drush runtime.
+   * Runs scolta:build with its default options.
    */
   protected function runBuild(): void {
-    $commands = new ScoltaCommands(
-      $this->container->get('config.factory'),
-      $this->container->get('cache.scolta'),
-      $this->container->get('scolta.ai_service'),
-      $this->container->get('stream_wrapper_manager'),
-      $this->container->get('scolta.content_gatherer'),
-      $this->container->get('file_system'),
-      $this->container->get('cache_tags.invalidator'),
-      $this->container->get('scolta.index_locator'),
-      $this->container->get('scolta.index_build_runner'),
-      $this->container->get('queue'),
-      $this->container->get('entity_type.manager'),
-      $this->container->get('scolta.reindexer'),
-      $this->container->get('router.no_access_checks'),
-    );
-    $commands->setLogger(new DrushLoggerManager());
-    $commands->setOutput(new NullOutput());
-    $commands->build([
-      'entity-type' => '',
-      'bundle' => '',
-      'entity-ids' => '',
-      'force' => FALSE,
-      'memory-budget' => NULL,
-      'chunk-size' => NULL,
-      'resume' => FALSE,
-      'restart' => FALSE,
-      'reset-ledger' => FALSE,
-    ]);
+    (new CommandTester($this->container->get(BuildCommand::class)))->execute([]);
   }
 
   /**

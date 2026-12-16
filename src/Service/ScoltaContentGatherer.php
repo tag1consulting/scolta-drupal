@@ -1112,7 +1112,7 @@ class ScoltaContentGatherer {
 
       foreach ($fieldMappings['sortable'] ?? [] as $fieldName => $dimension) {
         if ($translation->hasField($fieldName) && !$translation->get($fieldName)->isEmpty()) {
-          $value = $this->resolveFieldValue($translation->get($fieldName), $langcode);
+          $value = $this->resolveSortValue($translation->get($fieldName), $langcode);
           if ($value !== NULL) {
             $autoSortable[$dimension] = $value;
           }
@@ -1121,7 +1121,7 @@ class ScoltaContentGatherer {
 
       foreach ($fieldMappings['filters'] ?? [] as $fieldName => $dimension) {
         if ($translation->hasField($fieldName) && !$translation->get($fieldName)->isEmpty()) {
-          $value = $this->resolveFieldValue($translation->get($fieldName), $langcode);
+          $value = $this->resolveFilterValue($translation->get($fieldName), $langcode);
           if ($value !== NULL) {
             $autoFilters[$dimension] = $value;
           }
@@ -1155,52 +1155,83 @@ class ScoltaContentGatherer {
   }
 
   /**
-   * Extract a scalar value from a field item list for indexing.
-   *
-   * @return string|int|float|null
-   *   The resolved value, or NULL if the field cannot be resolved.
+   * Returns the first mapped value in field delta order for sorting.
    */
-  private function resolveFieldValue(FieldItemListInterface $fieldItemList, string $langcode): string|int|float|null {
+  private function resolveSortValue(FieldItemListInterface $fieldItemList, string $langcode): string|int|float|null {
+    foreach ($this->mappedFieldValues($fieldItemList, $langcode) as $value) {
+      return $value;
+    }
+    return NULL;
+  }
+
+  /**
+   * Collects filter values, keeping single values scalar.
+   *
+   * @return list<string|int|float>|string|int|float|null
+   *   The values to index, or NULL if the dimension has no value.
+   */
+  private function resolveFilterValue(FieldItemListInterface $fieldItemList, string $langcode): array|string|int|float|null {
+    $values = iterator_to_array($this->mappedFieldValues($fieldItemList, $langcode), FALSE);
+    return count($values) > 1 ? $values : ($values[0] ?? NULL);
+  }
+
+  /**
+   * Yields the distinct, non-NULL mapped values an anonymous visitor may view.
+   *
+   * Nothing is yielded when the field itself is not viewable. References
+   * yield the nonempty labels of viewable targets in the page's language;
+   * formatted text yields its visible text; other fields yield each item's
+   * value cast to its field type. Duplicates, such as two references to one
+   * term or decimals 1.5 and 1.50, are yielded once, because the index writers
+   * would otherwise count the page twice under that filter value.
+   *
+   * @return \Generator<int, string|int|float>
+   *   Mapped values in field delta order.
+   */
+  private function mappedFieldValues(FieldItemListInterface $fieldItemList, string $langcode): \Generator {
     if (!$fieldItemList->access('view')) {
-      return NULL;
+      return;
     }
     $fieldType = $fieldItemList->getFieldDefinition()->getType();
-
-    if (in_array($fieldType, ['entity_reference', 'entity_reference_revisions'], TRUE)) {
-      $labels = [];
-      foreach ($fieldItemList as $item) {
+    $isReference = in_array($fieldType, ['entity_reference', 'entity_reference_revisions'], TRUE);
+    $isText = in_array($fieldType, ['text', 'text_long', 'text_with_summary'], TRUE);
+    $seen = [];
+    foreach ($fieldItemList as $item) {
+      if ($isReference) {
         if (!$item->entity) {
           continue;
         }
         $target = $this->entityRepository->getTranslationFromContext($item->entity, $langcode);
-        if ($target) {
-          $this->referencedTypes[$target->getEntityTypeId()] = TRUE;
+        $this->referencedTypes[$target->getEntityTypeId()] = TRUE;
+        if (!$target->access('view') || !$this->labelIsViewable($target)) {
+          continue;
         }
-        if ($target && $target->access('view') && $this->labelIsViewable($target)) {
-          $labels[] = $target->label();
+        $value = (string) $target->label();
+        if ($value === '') {
+          continue;
         }
       }
-      if (empty($labels)) {
-        return NULL;
+      elseif ($isText) {
+        $value = $this->visibleText((string) $item->get('processed')->getValue());
+        if ($value === '') {
+          continue;
+        }
       }
-      return count($labels) === 1 ? $labels[0] : implode(', ', $labels);
-    }
-
-    if (in_array($fieldType, ['integer', 'decimal', 'float'], TRUE)) {
-      $value = $fieldItemList->first()?->value;
-      if ($value === NULL) {
-        return NULL;
+      else {
+        if ($item->value === NULL) {
+          continue;
+        }
+        $value = match ($fieldType) {
+          'integer' => (int) $item->value,
+          'decimal', 'float' => (float) $item->value,
+          default => (string) $item->value,
+        };
       }
-      return $fieldType === 'integer' ? (int) $value : (float) $value;
+      if (!isset($seen[(string) $value])) {
+        $seen[(string) $value] = TRUE;
+        yield $value;
+      }
     }
-
-    if (in_array($fieldType, ['text', 'text_long', 'text_with_summary'], TRUE)) {
-      $text = $this->visibleText((string) $fieldItemList->first()?->get('processed')->getValue());
-      return $text === '' ? NULL : $text;
-    }
-
-    $value = $fieldItemList->first()?->value;
-    return $value !== NULL ? (string) $value : NULL;
   }
 
 }

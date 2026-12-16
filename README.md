@@ -20,7 +20,7 @@ The LLM tier — query expansion, result summarization, follow-up questions — 
 
 ## Requirements
 
-- Drupal 10.5+ or Drupal 11
+- Drupal 11.4+
 - PHP 8.3+
 
 ## Installation
@@ -62,7 +62,9 @@ Content saves, updates and deletes keep the index current through the
 and **Auto-rebuild debounce** below), and the settings form's **Index now**
 button rebuilds it from the browser.
 
-## Drush Commands
+## Commands
+
+Run each command with Drupal's `dr` (Drupal 11.4+), as `vendor/bin/dr scolta:build`, or with Drush 13, as below.
 
 | Command | Description |
 |---|---|
@@ -82,7 +84,7 @@ button rebuilds it from the browser.
 | `drush scolta:check-setup` (`scs`) | Verify dependencies and configuration |
 | `drush scolta:status` (`sst`) | Show current index, in-progress build, indexer, and AI provider status; YAML by default, `--format=json` for machines |
 | `drush scolta:reindex <entity-type> [<bundle>]` (`sri`) | Queue entities for reindexing without re-saving them, for when an alter hook or field mapping changed but the content did not. `--ids=12,34` for specific entities. Refused above `incremental.max_changed_items`; use `drush scolta:build --force` for a whole corpus, or `scolta_queue_full_rebuild(__FUNCTION__, TRUE)` from an update hook |
-| `drush scolta:inspect /node/123` (`sin`) | Show what the index holds for an entity: the URL, indexed text, filters and metadata of its fragment, and of its translations. Takes a path or alias, or `--entity-type=node --entity-id=123` |
+| `drush scolta:inspect /node/123` | Show what the index holds for an entity: the URL, indexed text, filters and metadata of its fragment, and of its translations. Takes a path or alias, or `--entity-type=node --entity-id=123` |
 
 Reindexing is also available to code: `\Drupal::service('scolta.reindexer')->queue('node', $nids)`
 queues the same forced incremental requests `scolta:reindex` does, and returns
@@ -437,6 +439,14 @@ After updating a site that uses access control, run `drush scolta:build`. Manife
 A translation whose render throws is logged to the `scolta` channel with its entity type, ID and language, and skipped; the rest of the build carries on.
 
 Text that a referenced entity contributes, such as a taxonomy term's name in a Tags field, is stored with the referencing entity. Changes to the term's label or its visibility reach that page when the referencing entity is saved or reindexed (`drush scolta:reindex`), or on a `drush scolta:build --force`, not before.
+
+#### Mapping fields for filter facets and sorting
+
+Field mappings feed the search page's filter facets and sort control. They do not change keyword search, which matches the text of each entity as rendered in the view mode above.
+
+Under **Filter field mappings**, enter one `entity_field_name|dimension_name` per line. For example, `field_colors|color` adds a color facet, and an item tagged red and blue matches when a visitor filters by either color. Each value of a multi value field is indexed separately. References use distinct, nonempty labels in field order. List fields use their stored keys. A single filter value stays scalar.
+
+Under **Sortable field mappings**, map a field that has one value per item, such as `field_word_count|word_count` or `field_primary_category|category`. A multi value field used for sorting uses its first value, or its first label for references.
 
 #### Indexing more than one entity type
 
