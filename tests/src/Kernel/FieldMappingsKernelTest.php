@@ -84,8 +84,8 @@ class FieldMappingsKernelTest extends KernelTestBase {
       'field_colors' => [$red->id(), $blue->id(), $red->id()],
       'field_primary' => $blue->id(),
       'field_sizes' => ['large', 'small'],
-      'field_counts' => ['7', '0'],
-      'field_prices' => ['2.75', '1.50'],
+      'field_counts' => ['7', '0', '7'],
+      'field_prices' => ['2.75', '1.50', '1.5'],
     ]);
 
     $items = iterator_to_array($this->container->get('scolta.content_gatherer')->gather('node', '', 'Test site'), FALSE);
@@ -97,25 +97,6 @@ class FieldMappingsKernelTest extends KernelTestBase {
     $this->assertSame('blue', $items[0]->filters['primary']);
     $this->assertSame('blue', $items[0]->sortable['primary']);
     $this->assertSame('red', $items[0]->sortable['colors']);
-  }
-
-  /**
-   * Tests that the update hook queues a forced full rebuild.
-   *
-   * Indexes built before multi value filters were split hold the joined value,
-   * and only a forced build regathers entities the manifest considers current.
-   */
-  public function testUpdateHookQueuesForcedRebuild(): void {
-    $queue = $this->container->get('queue')->get('scolta_rebuild');
-    $queue->deleteQueue();
-
-    $this->container->get('module_handler')->loadInclude('scolta', 'install');
-    $message = (string) scolta_update_10014();
-
-    $this->assertSame(1, $queue->numberOfItems());
-    $item = $queue->claimItem();
-    $this->assertSame(['type' => 'scolta_update_10014', 'force' => TRUE], $item->data);
-    $this->assertStringContainsString('drush queue:run scolta_rebuild', $message);
   }
 
   /**

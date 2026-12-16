@@ -603,6 +603,9 @@ function scolta_update_10013() {
  * unchanged entity's old joined value.
  */
 function scolta_update_10014() {
+  if (empty(\Drupal::config('scolta.settings')->get('field_mappings.filters'))) {
+    return t('No filter field mappings are configured, so the index is unchanged and no rebuild is needed.');
+  }
   return t('Multi value filter fields now index each value separately. @queued', [
     '@queued' => scolta_queue_full_rebuild(__FUNCTION__, TRUE),
   ]);

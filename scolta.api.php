@@ -17,6 +17,9 @@
  * constructed from an entity translation. Config-driven field mappings
  * (see field_mappings in scolta.settings) are applied before this hook,
  * so implementations can read, override, or extend auto-mapped values.
+ * A mapped filter value is a scalar when the field has one value and a list
+ * of scalars when it has several, so code reading $item->filters must handle
+ * both. A mapped sortable value is always a scalar.
  *
  * The $item parameter is a ContentItem object. Because ContentItem is a
  * readonly class, use $item->cloneWith(['sortable' => [...]]) to return a

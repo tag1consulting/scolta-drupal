@@ -1032,7 +1032,10 @@ class ScoltaContentGatherer {
    * Returns the first mapped value in field delta order for sorting.
    */
   private function resolveSortValue(FieldItemListInterface $fieldItemList): string|int|float|null {
-    return $this->mappedFieldValues($fieldItemList)->current();
+    foreach ($this->mappedFieldValues($fieldItemList) as $value) {
+      return $value;
+    }
+    return NULL;
   }
 
   /**
@@ -1042,43 +1045,46 @@ class ScoltaContentGatherer {
    *   The values to index, or NULL if the dimension has no value.
    */
   private function resolveFilterValue(FieldItemListInterface $fieldItemList): array|string|int|float|null {
-    $values = [];
-    foreach ($this->mappedFieldValues($fieldItemList) as $value) {
-      if ($value !== NULL) {
-        $values[] = $value;
-      }
-    }
+    $values = iterator_to_array($this->mappedFieldValues($fieldItemList), FALSE);
     return count($values) > 1 ? $values : ($values[0] ?? NULL);
   }
 
   /**
-   * Yields distinct reference labels or the typed value of each field item.
+   * Yields the distinct, non-NULL mapped values of a field.
    *
-   * @return \Generator<int, string|int|float|null>
+   * References yield their nonempty labels; other fields yield each item's
+   * value cast to its field type. Duplicates, such as two references to one
+   * term or decimals 1.5 and 1.50, are yielded once, because the index writers
+   * would otherwise count the page twice under that filter value.
+   *
+   * @return \Generator<int, string|int|float>
    *   Mapped values in field delta order.
    */
   private function mappedFieldValues(FieldItemListInterface $fieldItemList): \Generator {
     $fieldType = $fieldItemList->getFieldDefinition()->getType();
-    if (in_array($fieldType, ['entity_reference', 'entity_reference_revisions'], TRUE)) {
-      $seen = [];
-      foreach ($fieldItemList as $item) {
-        $label = (string) $item->entity?->label();
-        if ($label !== '' && !isset($seen[$label])) {
-          $seen[$label] = TRUE;
-          yield $label;
+    $isReference = in_array($fieldType, ['entity_reference', 'entity_reference_revisions'], TRUE);
+    $seen = [];
+    foreach ($fieldItemList as $item) {
+      if ($isReference) {
+        $value = (string) $item->entity?->label();
+        if ($value === '') {
+          continue;
         }
       }
-      return;
-    }
-
-    foreach ($fieldItemList as $item) {
-      $value = $item->value;
-      yield match (TRUE) {
-        $value === NULL => NULL,
-        $fieldType === 'integer' => (int) $value,
-        $fieldType === 'decimal', $fieldType === 'float' => (float) $value,
-        default => (string) $value,
-      };
+      else {
+        if ($item->value === NULL) {
+          continue;
+        }
+        $value = match ($fieldType) {
+          'integer' => (int) $item->value,
+          'decimal', 'float' => (float) $item->value,
+          default => (string) $item->value,
+        };
+      }
+      if (!isset($seen[(string) $value])) {
+        $seen[(string) $value] = TRUE;
+        yield $value;
+      }
     }
   }
 
