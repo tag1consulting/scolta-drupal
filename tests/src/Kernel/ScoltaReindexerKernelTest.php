@@ -58,7 +58,8 @@ class ScoltaReindexerKernelTest extends KernelTestBase {
     $this->installEntitySchema('user');
     $this->installSchema('node', ['node_access']);
     $this->installSchema('dblog', ['watchdog']);
-    $this->installConfig(['system', 'scolta', 'field', 'node', 'filter']);
+    $this->installConfig(['system', 'user', 'scolta', 'field', 'node', 'filter']);
+    user_role_grant_permissions('anonymous', ['access content']);
 
     // A real directory rather than the vfsStream public:// mount, which
     // scolta-php's FilesystemDriver rejects. See IncrementalQueueUpdateKernelTest.

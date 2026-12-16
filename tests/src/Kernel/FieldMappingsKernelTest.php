@@ -38,7 +38,8 @@ class FieldMappingsKernelTest extends KernelTestBase {
     $this->installEntitySchema('node');
     $this->installEntitySchema('user');
     $this->installEntitySchema('taxonomy_term');
-    $this->installConfig(['system', 'scolta', 'field', 'node', 'filter']);
+    $this->installConfig(['system', 'user', 'scolta', 'field', 'node', 'filter']);
+    user_role_grant_permissions('anonymous', ['access content']);
     $this->installSchema('node', ['node_access']);
     $this->createContentType(['type' => 'article']);
     Vocabulary::create(['vid' => 'colors', 'name' => 'Colors'])->save();
@@ -110,7 +111,8 @@ class FieldMappingsKernelTest extends KernelTestBase {
     $this->installEntitySchema('node');
     $this->installEntitySchema('user');
     $this->installEntitySchema('taxonomy_term');
-    $this->installConfig(['system', 'scolta', 'field', 'node', 'filter']);
+    $this->installConfig(['system', 'user', 'scolta', 'field', 'node', 'filter']);
+    user_role_grant_permissions('anonymous', ['access content']);
     $this->installSchema('node', ['node_access']);
     $this->createContentType(['type' => 'article']);
     Vocabulary::create(['vid' => 'colors', 'name' => 'Colors'])->save();
@@ -138,23 +140,17 @@ class FieldMappingsKernelTest extends KernelTestBase {
       'field_colors' => [$red->id(), $blue->id()],
     ]);
 
-    // Nothing is saved, so the directory is never written to.
+    // Nothing is saved, so the directory is never written to. A first gather
+    // writes a record carrying the current access fingerprint; the joined
+    // value an older release stored is then put in its place.
     $manifest = new TimestampManifest(sys_get_temp_dir() . '/scolta-manifest-' . bin2hex(random_bytes(4)), new FilesystemDriver());
-    $manifest->put('node:' . $node->id(), (int) $node->getChangedTime(), [
-      [
-        'hash' => 'old',
-        'id' => 'node-' . $node->id(),
-        'url' => '/node/' . $node->id(),
-        'date' => '',
-        'siteName' => 'Test site',
-        'language' => 'en',
-        'filters' => ['colors' => 'red, blue'],
-        'sortable' => [],
-        'metadata' => [],
-      ],
-    ]);
     $gatherer = $this->container->get('scolta.content_gatherer');
     $this->assertInstanceOf(ScoltaContentGatherer::class, $gatherer);
+    iterator_to_array($gatherer->gather('node', '', 'Test site', NULL, $manifest), FALSE);
+    $entry = $manifest->get('node:' . $node->id());
+    $this->assertNotNull($entry);
+    $entry['items'][0]['filters']['colors'] = 'red, blue';
+    $manifest->put('node:' . $node->id(), $entry['ts'], $entry['items']);
 
     $cached = iterator_to_array($gatherer->gather('node', '', 'Test site', NULL, $manifest), FALSE);
     $this->assertCount(1, $cached);

@@ -758,9 +758,10 @@ class ScoltaRebuildWorker extends QueueWorkerBase implements ContainerFactoryPlu
       return FALSE;
     }
 
-    // Gather only entities that are still published and in a configured
-    // bundle: an unpublish arrives as an update, and staging its content as an
-    // upsert would keep a hidden node in the index.
+    // gatherByIds() gathers only entities that are still published, in a
+    // configured bundle and viewable by anonymous: an unpublish arrives as an
+    // update, and staging its content as an upsert would keep a hidden node in
+    // the index. What it does not produce is staged as a delete below.
     //
     // A forced reindex gets the timestamp manifest as well. Without it the
     // gather never calls TimestampManifest::put(), so the manifest keeps the
@@ -775,8 +776,7 @@ class ScoltaRebuildWorker extends QueueWorkerBase implements ContainerFactoryPlu
 
     $produced = [];
     foreach ($changeSet['upsert_entity_ids'] as $entityType => $entityIds) {
-      $publishedIds = $this->contentGatherer->publishedIds($entityType, array_values($entityIds));
-      foreach ($this->contentGatherer->gatherByIds($entityType, $publishedIds, $siteName, $manifest, $force) as $item) {
+      foreach ($this->contentGatherer->gatherByIds($entityType, array_values($entityIds), $siteName, $manifest, $force) as $item) {
         $updater->stageUpsert($item);
         $produced[(string) $item->id] = TRUE;
       }
