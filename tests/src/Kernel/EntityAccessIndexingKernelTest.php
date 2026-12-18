@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Drupal\Tests\scolta\Kernel;
 
+use Drupal\Core\Form\FormState;
+use Drupal\entity_test\Entity\EntityTest;
 use Drupal\field\Entity\FieldConfig;
 use Drupal\field\Entity\FieldStorageConfig;
 use Drupal\filter\Entity\FilterFormat;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\language\Entity\ConfigurableLanguage;
 use Drupal\node\Entity\Node;
+use Drupal\scolta\Batch\ScoltaBatchOperations;
+use Drupal\scolta\Form\ScoltaSettingsForm;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\Tests\node\Traits\ContentTypeCreationTrait;
@@ -104,6 +108,60 @@ class EntityAccessIndexingKernelTest extends KernelTestBase {
       $explicit = iterator_to_array($gatherer->gatherByIds('node', $ids, 'Test'));
       $this->assertSame($expected, array_column($explicit, 'id'));
     }
+  }
+
+  /**
+   * The settings form queues only public candidates and counts those IDs.
+   */
+  public function testSettingsRebuildBatch(): void {
+    $admin = $this->createUser([], NULL, TRUE, ['uid' => 1]);
+    $public = $this->node();
+    $this->node(['private' => 1]);
+    $this->node(['status' => 0]);
+    $this->node(['type' => 'page']);
+    $this->container->get('current_user')->setAccount($admin);
+
+    $form = [];
+    ScoltaSettingsForm::create($this->container)->rebuildSubmit($form, new FormState());
+    $ids = [];
+    foreach (batch_get()['sets'] as $set) {
+      foreach ($set['operations'] as [$callback, $args]) {
+        if ($callback === [ScoltaBatchOperations::class, 'loadAndProcessChunk']) {
+          [, $entityType, $chunk, $totalCount] = $args;
+          $this->assertSame('node', $entityType);
+          $this->assertSame(1, $totalCount);
+          array_push($ids, ...$chunk);
+        }
+      }
+    }
+    $this->assertEquals([$public->id()], $ids);
+  }
+
+  /**
+   * The indexed date follows anonymous field access.
+   */
+  public function testChangedFieldAccess(): void {
+    $node = $this->node(['changed' => 1609502400]);
+    $gatherer = $this->container->get('scolta.content_gatherer');
+    $read = fn() => iterator_to_array($gatherer->gatherByIds('node', [$node->id()], 'Test'), FALSE);
+    $this->assertSame(['2021-01-01'], array_column($read(), 'date'));
+
+    \Drupal::state()->set('scolta_access_test.hide_changed', TRUE);
+    $this->assertSame([''], array_column($read(), 'date'));
+  }
+
+  /**
+   * Entities without a changed field are indexed with an empty date.
+   */
+  public function testMissingChangedField(): void {
+    $this->enableModules(['entity_test']);
+    $this->installEntitySchema('entity_test');
+    user_role_grant_permissions('anonymous', ['view test entity']);
+    $entity = EntityTest::create(['name' => 'Undated item']);
+    $entity->save();
+
+    $items = $this->container->get('scolta.content_gatherer')->gatherByIds('entity_test', [$entity->id()], 'Test');
+    $this->assertSame([''], array_column(iterator_to_array($items, FALSE), 'date'));
   }
 
   /**

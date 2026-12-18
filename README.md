@@ -434,6 +434,8 @@ The public index includes only translations anonymous visitors can view, with te
 - **A change to the anonymous role's permissions** forces a full rebuild automatically. Every timestamp manifest entry records a fingerprint of them, and the next build renders every entity again, as `--force` would, and says so in its output.
 - **A module installed or uninstalled that changes access, or an access hook or field access rule whose own logic changes**, with no entity save, no grant row change and no permission change, still needs `drush scolta:build --force`. So does a change to the access of an entity another one inherits it from (a comment's host node, for an indexed comment), when the indexed entity itself is not saved.
 
+The index leaves the date empty when an entity has no `changed` field or anonymous visitors cannot view that field. Filters and sort values use the visible text produced by a field's text format. For references, the index uses the label in the page's language, with Drupal's translation fallback, after checking access to that translation and label.
+
 After updating a site that uses access control, run `drush scolta:build`. Manifest entries written by earlier releases carry no access fingerprint, so that build renders every entity again as anonymous without `--force`. Once the build succeeds, run `drush scolta:cleanup` and verify that it removed the retired index directories, which can still contain previously exposed text.
 
 A translation whose render throws is logged to the `scolta` channel with its entity type, ID and language, and skipped; the rest of the build carries on.
