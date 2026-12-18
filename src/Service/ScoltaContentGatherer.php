@@ -584,6 +584,26 @@ class ScoltaContentGatherer {
    * Entities with a fresh manifest record rendered under $fingerprint are
    * yielded from it without loading; the rest are loaded, rendered as
    * anonymous and recorded.
+   *
+   * @param string $entityType
+   *   The entity type ID.
+   * @param array<int|string> $ids
+   *   Candidate entity IDs.
+   * @param array<int|string, array{ts: int, langs: array<string, true>|null}> $versions
+   *   Latest changed timestamp and translation languages keyed by entity ID.
+   * @param array<int|string, array<string, true>> $hidden
+   *   Languages hidden by grants, keyed by entity ID.
+   * @param string $siteName
+   *   The site name for item metadata.
+   * @param \Tag1\Scolta\Index\TimestampManifest|null $manifest
+   *   The manifest to read and update, when enabled.
+   * @param bool $force
+   *   Whether to render even if the cached entry is fresh.
+   * @param string $fingerprint
+   *   The fingerprint of the anonymous role's access configuration.
+   *
+   * @return \Generator<\Tag1\Scolta\Export\ContentItem|\Tag1\Scolta\Index\CachedContentReference>
+   *   Fresh items and reusable references for this batch.
    */
   private function gatherBatch(string $entityType, array $ids, array $versions, array $hidden, string $siteName, ?TimestampManifest $manifest, bool $force, string $fingerprint): \Generator {
     $toLoad = [];

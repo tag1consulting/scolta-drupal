@@ -22,6 +22,9 @@ function scolta_access_test_taxonomy_term_access(TermInterface $term, $operation
  * Implements hook_entity_field_access().
  */
 function scolta_access_test_entity_field_access($operation, FieldDefinitionInterface $definition, AccountInterface $account) {
+  if ($operation === 'view' && $definition->getName() === 'changed') {
+    return AccessResult::forbiddenIf($account->isAnonymous() && \Drupal::state()->get('scolta_access_test.hide_changed'))->setCacheMaxAge(0);
+  }
   if ($operation === 'view' && $definition->getName() === 'field_secret') {
     return AccessResult::forbiddenIf(!$account->hasPermission('view scolta access test secret'))->cachePerPermissions();
   }
